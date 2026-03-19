@@ -1,0 +1,818 @@
+//! Axum-based JSON-RPC 2.0 HTTP server.
+//!
+//! ## Endpoints
+//! - `POST /`           — JSON-RPC 2.0 dispatcher (all methods)
+//! - `GET  /health`     — liveness probe
+//! - `GET  /openapi.json` — OpenAPI 3.0 specification
+//! - `GET  /docs`       — Swagger UI
+//!
+//! ## Auth
+//! When `NodeContext::auth_token` is `Some(token)`, every JSON-RPC request
+//! must carry `Authorization: Bearer <token>`.
+//!
+//! ## Rate limiting
+//! 100 requests per second per source IP using the `governor` crate.
+
+use std::{
+    net::IpAddr,
+    num::NonZeroU32,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    extract::{ConnectInfo, DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Json, Response},
+    routing::{get, post},
+    Router,
+};
+
+/// Maximum JSON-RPC request body size (64 KiB).
+///
+/// Raw transactions are at most ~8 KiB (Dilithium3 sig = 3309 B).
+/// A 64 KiB limit stops memory-exhaustion attacks while allowing
+/// multi-tx batch requests with generous headroom.
+const MAX_RPC_BODY_BYTES: usize = 64 * 1024;
+use governor::{
+    clock::DefaultClock,
+    state::keyed::DefaultKeyedStateStore,
+    Quota, RateLimiter,
+};
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use tokio::net::TcpListener;
+use tower_http::cors::{Any, CorsLayer};
+use tracing::info;
+
+use bgd_core::{
+    block::Block,
+    params::{block_reward, genesis_difficulty_target, TARGET_BLOCK_TIME_MS},
+    transaction::Transaction,
+    Hash256,
+};
+use bgd_mempool::{TxSubmission, UtxoView};
+
+use crate::{
+    context::NodeContext,
+    types::*,
+};
+
+// ── Rate limiter type alias ───────────────────────────────────────────────────
+
+type IpLimiter = RateLimiter<IpAddr, DefaultKeyedStateStore<IpAddr>, DefaultClock>;
+
+// ── App state ─────────────────────────────────────────────────────────────────
+
+#[derive(Clone)]
+struct AppState {
+    ctx:     NodeContext,
+    limiter: Arc<IpLimiter>,
+}
+
+// ── UtxoView adapter ──────────────────────────────────────────────────────────
+
+struct StoreUtxoView(Arc<bgd_storage::ChainStore>);
+
+impl UtxoView for StoreUtxoView {
+    fn is_unspent(&self, txid: &bgd_core::transaction::TxId, output_idx: u16) -> bool {
+        self.0.is_utxo_unspent(&txid.0, output_idx as u32)
+    }
+}
+
+// ── Server entry point ────────────────────────────────────────────────────────
+
+pub struct RpcServer;
+
+impl RpcServer {
+    /// Bind and serve the JSON-RPC HTTP server on `addr`.
+    ///
+    /// Runs until an error occurs or the caller drops the returned future.
+    pub async fn start(addr: &str, ctx: NodeContext) -> anyhow::Result<()> {
+        let quota   = Quota::per_second(NonZeroU32::new(100).unwrap())
+            .allow_burst(NonZeroU32::new(200).unwrap());
+        let limiter = Arc::new(IpLimiter::keyed(quota));
+
+        let state = AppState { ctx, limiter };
+
+        let cors = CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any);
+
+        let app = Router::new()
+            .route("/", post(handle_rpc))
+            .route("/health", get(health_handler))
+            .route("/openapi.json", get(openapi_handler))
+            .route("/docs", get(swagger_ui_handler))
+            .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES))
+            .layer(cors)
+            .with_state(state);
+
+        let listener = TcpListener::bind(addr).await?;
+        let local = listener.local_addr()?;
+        info!("JSON-RPC server listening on http://{local}");
+
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+// ── Health check ──────────────────────────────────────────────────────────────
+
+async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let height = state.ctx.store.get_chain_height();
+    Json(json!({ "status": "ok", "height": height }))
+}
+
+// ── Main JSON-RPC dispatcher ──────────────────────────────────────────────────
+
+async fn handle_rpc(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    // ── Rate limiting ─────────────────────────────────────────────────────────
+    let ip = peer.ip();
+    if state.limiter.check_key(&ip).is_err() {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(JsonRpcResponse::err(Value::Null, -32099, "Rate limit exceeded")),
+        )
+            .into_response();
+    }
+
+    // ── Parse JSON-RPC envelope ───────────────────────────────────────────────
+    let req: JsonRpcRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(e) => {
+            return Json(JsonRpcResponse::err(
+                Value::Null,
+                -32700,
+                format!("Parse error: {e}"),
+            ))
+            .into_response();
+        }
+    };
+
+    if req.jsonrpc != "2.0" {
+        return Json(JsonRpcResponse::err(
+            req.id,
+            -32600,
+            "Invalid Request: jsonrpc must be \"2.0\"",
+        ))
+        .into_response();
+    }
+
+    // ── Bearer token auth ─────────────────────────────────────────────────────
+    if let Some(ref expected) = state.ctx.auth_token {
+        let ok = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(|t| t == expected)
+            .unwrap_or(false);
+        if !ok {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(JsonRpcResponse::err(req.id, -32001, "Unauthorized")),
+            )
+                .into_response();
+        }
+    }
+
+    // ── Dispatch ──────────────────────────────────────────────────────────────
+    let resp = dispatch(&state.ctx, req).await;
+    Json(resp).into_response()
+}
+
+// ── Method dispatch ───────────────────────────────────────────────────────────
+
+async fn dispatch(ctx: &NodeContext, req: JsonRpcRequest) -> JsonRpcResponse {
+    let id     = req.id;
+    let params = req.params;
+
+    match req.method.as_str() {
+        // Chain
+        "getblockcount"      => m_getblockcount(ctx, id).await,
+        "getblock"           => m_getblock(ctx, id, params).await,
+        "getblockhash"       => m_getblockhash(ctx, id, params).await,
+        "getchaininfo"       => m_getchaininfo(ctx, id).await,
+        "getrawtransaction"  => m_getrawtransaction(ctx, id, params).await,
+        // Mempool / tx submission
+        "sendrawtransaction" => m_sendrawtransaction(ctx, id, params).await,
+        "getmempoolinfo"     => m_getmempoolinfo(ctx, id).await,
+        "getmempool"         => m_getmempool(ctx, id).await,
+        // Address / wallet
+        "getaddressbalance"  => m_getaddressbalance(ctx, id, params).await,
+        "getaddressutxos"    => m_getaddressutxos(ctx, id, params).await,
+        "getaddresstxs"      => m_getaddresstxs(ctx, id, params).await,
+        // Mining
+        "getmininginfo"      => m_getmininginfo(ctx, id).await,
+        "getworktemplate"    => m_getworktemplate(ctx, id, params).await,
+        "submitblock"        => m_submitblock(ctx, id, params).await,
+        // Validators
+        "getvalidators"      => m_getvalidators(ctx, id).await,
+        "getvalidatorinfo"   => m_getvalidatorinfo(ctx, id, params).await,
+        other => JsonRpcResponse::method_not_found(id, other),
+    }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Extract `params[index]` as a `String`.
+fn param_str(params: &Value, index: usize) -> Option<String> {
+    params.get(index)?.as_str().map(str::to_owned)
+}
+
+/// Extract `params[index]` as a `u64`.
+fn param_u64(params: &Value, index: usize) -> Option<u64> {
+    params.get(index)?.as_u64()
+}
+
+/// Parse a 40-char hex string into a 20-byte address hash.
+fn parse_addr_hex(s: &str) -> Result<[u8; 20], String> {
+    let bytes = hex::decode(s).map_err(|e| e.to_string())?;
+    if bytes.len() != 20 {
+        return Err(format!("address must be 20-byte hex (40 chars), got {} chars", s.len()));
+    }
+    let mut arr = [0u8; 20];
+    arr.copy_from_slice(&bytes);
+    Ok(arr)
+}
+
+fn validator_status_str(v: &bgd_consensus::pos::staking::Validator) -> String {
+    use bgd_consensus::pos::staking::ValidatorStatus;
+    match &v.status {
+        ValidatorStatus::Active             => "active".into(),
+        ValidatorStatus::Jailed             => "jailed".into(),
+        ValidatorStatus::Unstaking { .. }   => "unstaking".into(),
+        ValidatorStatus::Removed            => "removed".into(),
+    }
+}
+
+// ── Chain methods ─────────────────────────────────────────────────────────────
+
+async fn m_getblockcount(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
+    let height = ctx.store.get_chain_height();
+    JsonRpcResponse::ok(id, json!(height))
+}
+
+async fn m_getblock(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let hash_or_height = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected hash or height"),
+    };
+
+    let hash = if hash_or_height.len() == 64 {
+        match Hash256::from_hex(&hash_or_height) {
+            Ok(h) => h,
+            Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+        }
+    } else {
+        let h: u64 = match hash_or_height.parse() {
+            Ok(v) => v,
+            Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+        };
+        match ctx.store.get_hash_at_height(h) {
+            Ok(Some(hash)) => hash,
+            Ok(None)       => return JsonRpcResponse::err(id, -32001, "block not found"),
+            Err(e)         => return JsonRpcResponse::internal(id, e.to_string()),
+        }
+    };
+
+    let block = match ctx.store.get_block(&hash) {
+        Ok(Some(b)) => b,
+        Ok(None)    => return JsonRpcResponse::err(id, -32001, "block not found"),
+        Err(e)      => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+
+    let best_height  = ctx.store.get_chain_height();
+    let confirmations = (best_height.saturating_sub(block.height()) + 1) as u32;
+    let miner = hex::encode(
+        block.transactions.first()
+            .and_then(|cb| cb.outputs.first())
+            .map(|o| o.recipient_hash)
+            .unwrap_or([0u8; 20]),
+    );
+
+    let info = BlockInfo {
+        hash,
+        height: block.height(),
+        timestamp: block.header.timestamp,
+        tx_count: block.transactions.len() as u32,
+        size: block.approx_size() as u32,
+        miner,
+        prev_hash: Hash256(block.header.prev_hash),
+        merkle_root: Hash256(block.header.merkle_root),
+        confirmations,
+    };
+
+    match serde_json::to_value(info) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getblockhash(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let height = match param_u64(&params, 0) {
+        Some(h) => h,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected height (u64)"),
+    };
+    match ctx.store.get_hash_at_height(height) {
+        Ok(Some(hash)) => JsonRpcResponse::ok(id, json!(hash.to_string())),
+        Ok(None)       => JsonRpcResponse::err(id, -32001, "block not found at height"),
+        Err(e)         => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getchaininfo(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
+    let height = ctx.store.get_chain_height();
+    let best_hash = match ctx.store.best_hash() {
+        Ok(h) => h.unwrap_or(Hash256::ZERO),
+        Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+
+    // Difficulty target: use genesis target as fallback (real retarget logic in consensus).
+    let target = genesis_difficulty_target();
+    let mut target_bytes = [0u8; 32];
+    target.to_big_endian(&mut target_bytes);
+
+    let info = ChainInfo {
+        chain:           "bitgold".into(),
+        blocks:          height,
+        best_block_hash: best_hash,
+        difficulty:      hex::encode(target_bytes),
+        median_time:     unix_now_ms() / 1000,
+        chain_work:      "0x00".into(),
+        phase:           "PoW".into(),
+    };
+    match serde_json::to_value(info) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getrawtransaction(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let txid_str = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected txid hex"),
+    };
+    let txid = match Hash256::from_hex(&txid_str) {
+        Ok(h) => h,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+    };
+    let tx = match ctx.store.get_transaction(&txid) {
+        Ok(Some(t)) => t,
+        Ok(None)    => return JsonRpcResponse::err(id, -32001, "transaction not found"),
+        Err(e)      => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+    match bincode::serialize(&tx) {
+        Ok(bytes) => JsonRpcResponse::ok(id, json!(hex::encode(bytes))),
+        Err(e)    => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+// ── Mempool methods ───────────────────────────────────────────────────────────
+
+async fn m_sendrawtransaction(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let raw_hex = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected raw tx hex"),
+    };
+    let raw = match hex::decode(&raw_hex) {
+        Ok(b) => b,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+    };
+    let tx: Transaction = match bincode::deserialize(&raw) {
+        Ok(t) => t,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+    };
+
+    // Optional pubkeys array at params[1].
+    let pubkeys: Vec<Vec<u8>> = if let Some(arr) = params.get(1).and_then(|v| v.as_array()) {
+        match arr.iter()
+            .map(|h| h.as_str().ok_or(()).and_then(|s| hex::decode(s).map_err(|_| ())))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(p) => p,
+            Err(_) => return JsonRpcResponse::invalid_params(id, "params[1]: invalid pubkeys hex"),
+        }
+    } else {
+        vec![]
+    };
+
+    let now = unix_now_ms() / 1000;
+    let utxo_view = StoreUtxoView(Arc::clone(&ctx.store));
+
+    match ctx.mempool.submit(TxSubmission { tx, pubkeys }, now, &utxo_view) {
+        Ok(txid) => JsonRpcResponse::ok(id, json!(hex::encode(txid.0))),
+        Err(e)   => JsonRpcResponse::err(id, -32010, e.to_string()),
+    }
+}
+
+async fn m_getmempoolinfo(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
+    let info = ctx.mempool.info();
+    let r = MempoolInfoRpc {
+        tx_count:     info.tx_count,
+        total_bytes:  info.total_bytes,
+        min_fee_rate: info.min_fee_rate,
+    };
+    match serde_json::to_value(r) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getmempool(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
+    // select_transactions returns all pending txs sorted by fee-rate.
+    let txs = ctx.mempool.select_transactions(usize::MAX, None);
+    let txids: Vec<String> = txs.iter()
+        .map(|tx| hex::encode(tx.txid().0))
+        .collect();
+    JsonRpcResponse::ok(id, json!(txids))
+}
+
+// ── Address / wallet methods ──────────────────────────────────────────────────
+
+async fn m_getaddressbalance(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let addr_str = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected address hex"),
+    };
+    let addr = match parse_addr_hex(&addr_str) {
+        Ok(a) => a,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e),
+    };
+    match ctx.store.get_balance_for_address(&addr) {
+        Ok(confirmed) => {
+            let info = BalanceInfo { address: addr_str, confirmed, unconfirmed: 0 };
+            match serde_json::to_value(info) {
+                Ok(v) => JsonRpcResponse::ok(id, v),
+                Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+            }
+        }
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getaddressutxos(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let addr_str = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected address hex"),
+    };
+    let addr = match parse_addr_hex(&addr_str) {
+        Ok(a) => a,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e),
+    };
+    match ctx.store.get_utxos_for_address(&addr) {
+        Ok(utxos) => {
+            let entries: Vec<AddressUtxoEntry> = utxos
+                .into_iter()
+                .map(|(txid, output_idx, amount)| AddressUtxoEntry { txid, output_idx, amount })
+                .collect();
+            match serde_json::to_value(entries) {
+                Ok(v) => JsonRpcResponse::ok(id, v),
+                Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+            }
+        }
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getaddresstxs(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let addr_str = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected address hex"),
+    };
+    let addr = match parse_addr_hex(&addr_str) {
+        Ok(a) => a,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e),
+    };
+    let limit = param_u64(&params, 1).unwrap_or(100);
+
+    let best  = ctx.store.get_chain_height();
+    let start = best.saturating_sub(limit.saturating_sub(1));
+
+    let mut entries = Vec::new();
+    for h in start..=best {
+        let Ok(Some(block)) = ctx.store.get_block_by_height(h) else { continue };
+        for tx in &block.transactions {
+            let mut delta: i64 = 0;
+            for out in &tx.outputs {
+                if out.recipient_hash == addr {
+                    delta += out.amount as i64;
+                }
+            }
+            for inp in &tx.inputs {
+                if inp.pubkey_hash == addr {
+                    if let Ok(Some(prev)) = ctx.store.get_utxo(&inp.prev_tx_hash.0, inp.prev_output_idx as u32) {
+                        delta -= prev.amount as i64;
+                    }
+                }
+            }
+            if delta != 0 {
+                entries.push(TxHistoryEntry {
+                    txid:         tx.txid(),
+                    block_height: h,
+                    amount_delta: delta,
+                });
+            }
+        }
+    }
+
+    match serde_json::to_value(entries) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+// ── Mining methods ────────────────────────────────────────────────────────────
+
+async fn m_getmininginfo(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
+    use std::sync::atomic::Ordering;
+
+    let height = ctx.store.get_chain_height();
+    let target  = genesis_difficulty_target();
+    let mut tb  = [0u8; 32];
+    target.to_big_endian(&mut tb);
+    let hashrate = ctx.hashrate.load(Ordering::Relaxed);
+
+    let info = MiningInfo {
+        blocks:           height,
+        difficulty_target: hex::encode(tb),
+        network_hashps:   hashrate,
+        mining:           hashrate > 0,
+        block_time_secs:  TARGET_BLOCK_TIME_MS / 1000,
+    };
+    match serde_json::to_value(info) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getworktemplate(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let coinbase_address = param_str(&params, 0).unwrap_or_default();
+
+    let height    = ctx.store.get_chain_height() + 1;
+    let prev_hash = match ctx.store.best_hash() {
+        Ok(h) => h.unwrap_or(Hash256::ZERO),
+        Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+
+    let target = genesis_difficulty_target();
+    let mut tb = [0u8; 32];
+    target.to_big_endian(&mut tb);
+
+    let coinbase_value = block_reward(height);
+
+    // Collect pending transactions (up to 500 for the template).
+    let pending = ctx.mempool.select_transactions(
+        bgd_core::params::MAX_BLOCK_SIZE,
+        None,
+    );
+    let transactions: Vec<String> = pending
+        .into_iter()
+        .filter_map(|tx| bincode::serialize(&tx).ok())
+        .map(|b| hex::encode(b))
+        .take(500)
+        .collect();
+
+    let template = WorkTemplate {
+        height,
+        prev_hash: hex::encode(prev_hash.0),
+        difficulty_target: hex::encode(tb),
+        transactions,
+        coinbase_value,
+        timestamp: unix_now_ms(),
+        coinbase_address,
+    };
+
+    match serde_json::to_value(template) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_submitblock(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let block_hex = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected block hex"),
+    };
+    let raw = match hex::decode(&block_hex) {
+        Ok(b) => b,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+    };
+    let block: Block = match bincode::deserialize(&raw) {
+        Ok(b) => b,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
+    };
+
+    // Quick PoW check before insertion.
+    if let Err(e) = bgd_consensus::pow::verify_pow(&block.header) {
+        return JsonRpcResponse::err(id, -32020, format!("invalid PoW: {e}"));
+    }
+
+    match ctx.store.insert_block(&block) {
+        Ok(()) => {
+            // Evict confirmed txs from mempool.
+            let txids: Vec<_> = block.transactions.iter().map(|tx| tx.txid()).collect();
+            ctx.mempool.on_block_confirmed(&txids);
+            JsonRpcResponse::ok(id, json!("ok"))
+        }
+        Err(e) => JsonRpcResponse::err(id, -32021, e.to_string()),
+    }
+}
+
+// ── Validator methods ─────────────────────────────────────────────────────────
+
+async fn m_getvalidators(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
+    let raw_list = match ctx.store.list_validators() {
+        Ok(l) => l,
+        Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+
+    let entries: Vec<ValidatorEntry> = raw_list
+        .into_iter()
+        .filter_map(|(key, data)| {
+            let v: bgd_consensus::pos::staking::Validator = bincode::deserialize(&data).ok()?;
+            Some(ValidatorEntry {
+                pubkey_hash:    hex::encode(key),
+                stake:          v.stake,
+                status:         validator_status_str(&v),
+                registered_at:  v.registered_at,
+                blocks_proposed: v.blocks_proposed,
+                reward_address: hex::encode(v.reward_address),
+            })
+        })
+        .collect();
+
+    match serde_json::to_value(entries) {
+        Ok(v) => JsonRpcResponse::ok(id, v),
+        Err(e) => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+async fn m_getvalidatorinfo(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
+    let hash_str = match param_str(&params, 0) {
+        Some(s) => s,
+        None => return JsonRpcResponse::invalid_params(id, "params[0]: expected pubkey_hash hex"),
+    };
+    let addr = match parse_addr_hex(&hash_str) {
+        Ok(a) => a,
+        Err(e) => return JsonRpcResponse::invalid_params(id, e),
+    };
+
+    let raw = match ctx.store.get_validator(&addr) {
+        Ok(Some(b)) => b,
+        Ok(None)    => return JsonRpcResponse::err(id, -32001, "validator not found"),
+        Err(e)      => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+
+    let v: bgd_consensus::pos::staking::Validator = match bincode::deserialize(&raw) {
+        Ok(val) => val,
+        Err(e)  => return JsonRpcResponse::internal(id, format!("deserialize validator: {e}")),
+    };
+
+    let entry = ValidatorEntry {
+        pubkey_hash:    hex::encode(addr),
+        stake:          v.stake,
+        status:         validator_status_str(&v),
+        registered_at:  v.registered_at,
+        blocks_proposed: v.blocks_proposed,
+        reward_address: hex::encode(v.reward_address),
+    };
+
+    match serde_json::to_value(entry) {
+        Ok(val) => JsonRpcResponse::ok(id, val),
+        Err(e)  => JsonRpcResponse::internal(id, e.to_string()),
+    }
+}
+
+// ── OpenAPI + Swagger UI ──────────────────────────────────────────────────────
+
+async fn openapi_handler() -> impl IntoResponse {
+    let spec = json!({
+        "openapi": "3.0.3",
+        "info": {
+            "title": "BITGOLD JSON-RPC API",
+            "version": "0.1.0",
+            "description": "Post-quantum sound money node API. All methods are called via POST / with a JSON-RPC 2.0 body."
+        },
+        "servers": [{ "url": "/" }],
+        "paths": {
+            "/": {
+                "post": {
+                    "summary": "JSON-RPC 2.0 endpoint",
+                    "description": "Accepts a JSON-RPC 2.0 request and dispatches to the appropriate method.",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "#/components/schemas/JsonRpcRequest" }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "JSON-RPC 2.0 response",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/JsonRpcResponse" }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "/health": {
+                "get": {
+                    "summary": "Liveness probe",
+                    "responses": { "200": { "description": "Node is alive" } }
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "JsonRpcRequest": {
+                    "type": "object",
+                    "required": ["jsonrpc", "method"],
+                    "properties": {
+                        "jsonrpc": { "type": "string", "enum": ["2.0"] },
+                        "id": {},
+                        "method": {
+                            "type": "string",
+                            "enum": [
+                                "getblockcount", "getblock", "getblockhash", "getchaininfo",
+                                "getrawtransaction", "sendrawtransaction", "getmempoolinfo",
+                                "getmempool", "getaddressbalance", "getaddressutxos",
+                                "getaddresstxs", "getmininginfo", "getworktemplate",
+                                "submitblock", "getvalidators", "getvalidatorinfo"
+                            ]
+                        },
+                        "params": { "type": "array" }
+                    }
+                },
+                "JsonRpcResponse": {
+                    "type": "object",
+                    "properties": {
+                        "jsonrpc": { "type": "string" },
+                        "id": {},
+                        "result": {},
+                        "error": {
+                            "type": "object",
+                            "properties": {
+                                "code":    { "type": "integer" },
+                                "message": { "type": "string" }
+                            }
+                        }
+                    }
+                }
+            },
+            "securitySchemes": {
+                "BearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer"
+                }
+            }
+        },
+        "security": [{ "BearerAuth": [] }]
+    });
+    Json(spec)
+}
+
+async fn swagger_ui_handler() -> impl IntoResponse {
+    Html(r#"<!DOCTYPE html>
+<html>
+<head>
+  <title>BITGOLD JSON-RPC API</title>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" type="text/css" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>
+  SwaggerUIBundle({
+    url: "/openapi.json",
+    dom_id: '#swagger-ui',
+    presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+    layout: "BaseLayout"
+  })
+</script>
+</body>
+</html>"#)
+}

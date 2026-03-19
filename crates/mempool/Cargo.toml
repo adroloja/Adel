@@ -1,0 +1,18 @@
+[package]
+name        = "bgd-mempool"
+version.workspace    = true
+edition.workspace    = true
+authors.workspace    = true
+license.workspace    = true
+description = "Transaction mempool with fee-rate ordering and RBF"
+
+[dependencies]
+bgd-core    = { workspace = true }
+bgd-crypto  = { workspace = true }
+serde       = { workspace = true }
+thiserror   = { workspace = true }
+tracing     = { workspace = true }
+parking_lot = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

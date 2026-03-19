@@ -1,0 +1,30 @@
+[package]
+name = "bgd-faucet"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Testnet faucet — drips 10 BGD per address per hour"
+
+[[bin]]
+name = "bgd-faucet"
+path = "src/main.rs"
+
+[dependencies]
+bgd-core    = { workspace = true }
+bgd-crypto  = { workspace = true }
+bgd-wallet  = { workspace = true }
+axum        = { workspace = true }
+dashmap     = { workspace = true }
+reqwest     = { workspace = true }
+tokio       = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+tracing     = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow      = { workspace = true }
+hex         = { workspace = true }
+bincode     = { workspace = true }
+chrono      = { workspace = true }
+clap        = { workspace = true }
+tower-http  = { workspace = true }

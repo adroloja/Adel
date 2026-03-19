@@ -1,0 +1,381 @@
+//! BITGOLD Testnet Faucet
+//! Drips a configurable amount of BGD to any address, rate-limited per IP.
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::{
+    extract::{ConnectInfo, State},
+    response::IntoResponse,
+    routing::{get, post},
+    Json as AxumJson, Router,
+};
+use chrono::{DateTime, Duration, Utc};
+use clap::Parser;
+use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
+use tower_http::cors::CorsLayer;
+use tracing::{error, info, warn};
+
+use bgd_crypto::{DilithiumPublicKey, KeyPair};
+use bgd_wallet::{build_tx, Utxo};
+use bgd_core::Hash256;
+
+// ── CLI ───────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Parser)]
+#[command(name = "bgd-faucet", about = "BITGOLD testnet faucet")]
+struct Cli {
+    /// JSON-RPC URL of the BITGOLD node
+    #[arg(long, default_value = "http://127.0.0.1:8001")]
+    rpc_url: String,
+
+    /// Port to listen on
+    #[arg(long, default_value_t = 3030)]
+    port: u16,
+
+    /// Path to keypair JSON file {"public_key":"hex","secret_key":"hex"}
+    #[arg(long, default_value = "./faucet_keypair.json")]
+    keypair_file: PathBuf,
+
+    /// Amount of BGD to drip per request
+    #[arg(long, default_value_t = 10)]
+    drip_amount: u64,
+
+    /// Minimum hours between drips to the same IP
+    #[arg(long, default_value_t = 1)]
+    rate_limit_hours: i64,
+}
+
+// ── Keypair file format ───────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize)]
+struct KeypairFile {
+    public_key: String,
+    secret_key: String,
+}
+
+// ── App state ─────────────────────────────────────────────────────────────────
+
+struct FaucetState {
+    pk: Vec<u8>,
+    sk: Vec<u8>,
+    faucet_address: [u8; 20],
+    rpc_url: String,
+    drip_sats: u64,
+    rate_limiter: DashMap<IpAddr, DateTime<Utc>>,
+    rate_limit_hours: i64,
+}
+
+// ── RPC helper ────────────────────────────────────────────────────────────────
+
+async fn rpc_call<T: serde::de::DeserializeOwned>(
+    url: &str,
+    method: &str,
+    params: serde_json::Value,
+) -> anyhow::Result<T> {
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(url)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": params
+        }))
+        .send()
+        .await?;
+    let json: serde_json::Value = resp.json().await?;
+    if let Some(err) = json.get("error") {
+        anyhow::bail!("RPC error: {err}");
+    }
+    Ok(serde_json::from_value(json["result"].clone())?)
+}
+
+// ── Request / response types ──────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+struct FaucetRequest {
+    address: String,
+}
+
+#[derive(Debug, Serialize)]
+struct FaucetResponse {
+    txid: String,
+    amount_bgd: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct StatusResponse {
+    status: &'static str,
+    address: String,
+    drip_amount_bgd: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct ErrorResponse {
+    error: String,
+}
+
+// ── UTXO entry from RPC ───────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+struct AddressUtxoEntry {
+    txid: Hash256,
+    output_idx: u32,
+    amount: u64,
+}
+
+// ── Handlers ──────────────────────────────────────────────────────────────────
+
+async fn handle_root(State(state): State<Arc<FaucetState>>) -> impl IntoResponse {
+    let address_hex = hex::encode(state.faucet_address);
+    AxumJson(StatusResponse {
+        status: "ok",
+        address: address_hex,
+        drip_amount_bgd: state.drip_sats / 100_000_000,
+    })
+}
+
+async fn handle_health() -> impl IntoResponse {
+    AxumJson(serde_json::json!({"status": "ok"}))
+}
+
+async fn handle_faucet(
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<FaucetState>>,
+    AxumJson(req): AxumJson<FaucetRequest>,
+) -> impl IntoResponse {
+    let ip = peer_addr.ip();
+
+    // Validate address (must be 40 hex chars = 20 bytes)
+    if req.address.len() != 40 {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            AxumJson(serde_json::json!({"error": "address must be 40 hex characters (20 bytes)"})),
+        );
+    }
+    let to_bytes: [u8; 20] = match hex::decode(&req.address) {
+        Ok(b) if b.len() == 20 => b.try_into().unwrap(),
+        _ => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                AxumJson(serde_json::json!({"error": "invalid hex address"})),
+            );
+        }
+    };
+
+    // Rate limit by source IP
+    let now = Utc::now();
+    if let Some(last_drip) = state.rate_limiter.get(&ip) {
+        let elapsed = now - *last_drip;
+        let limit = Duration::hours(state.rate_limit_hours);
+        if elapsed < limit {
+            let remaining_secs = (limit - elapsed).num_seconds();
+            warn!("Rate limit hit for IP {ip}; retry in {remaining_secs}s");
+            return (
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                AxumJson(serde_json::json!({
+                    "error": format!("rate limited; try again in {remaining_secs}s")
+                })),
+            );
+        }
+    }
+
+    // Fetch faucet UTXOs
+    let faucet_addr_hex = hex::encode(state.faucet_address);
+    let utxo_entries: Vec<AddressUtxoEntry> = match rpc_call(
+        &state.rpc_url,
+        "getaddressutxos",
+        serde_json::json!([faucet_addr_hex]),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            error!("Failed to fetch UTXOs: {e}");
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                AxumJson(serde_json::json!({"error": "failed to fetch faucet UTXOs"})),
+            );
+        }
+    };
+
+    if utxo_entries.is_empty() {
+        warn!("Faucet is empty — no UTXOs available");
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            AxumJson(serde_json::json!({"error": "faucet empty"})),
+        );
+    }
+
+    // Convert to wallet UTXOs
+    let utxos: Vec<Utxo> = utxo_entries
+        .into_iter()
+        .map(|u| Utxo {
+            txid: u.txid,
+            output_idx: u.output_idx as u16,
+            amount: u.amount,
+            pubkey_hash: state.faucet_address,
+        })
+        .collect();
+
+    // Build keypair and transaction
+    let keypair = match KeyPair::from_bytes(&state.pk, &state.sk) {
+        Ok(kp) => kp,
+        Err(e) => {
+            error!("Failed to reconstruct keypair: {e}");
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                AxumJson(serde_json::json!({"error": "keypair error"})),
+            );
+        }
+    };
+
+    const FEE_SATS: u64 = 10_000;
+    let tx = match build_tx(&keypair, to_bytes, state.drip_sats, FEE_SATS, utxos) {
+        Ok(t) => t,
+        Err(e) => {
+            error!("Failed to build transaction: {e}");
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                AxumJson(serde_json::json!({"error": format!("failed to build tx: {e}")})),
+            );
+        }
+    };
+
+    let txid = tx.txid();
+
+    // Serialize and submit
+    let raw_bytes = match bincode::serialize(&tx) {
+        Ok(b) => b,
+        Err(e) => {
+            error!("Failed to serialize transaction: {e}");
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                AxumJson(serde_json::json!({"error": "serialization error"})),
+            );
+        }
+    };
+    let raw_hex = hex::encode(&raw_bytes);
+    let pk_hex = hex::encode(&state.pk);
+
+    let submit_result: serde_json::Value = match rpc_call(
+        &state.rpc_url,
+        "sendrawtransaction",
+        serde_json::json!([raw_hex, [pk_hex]]),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            error!("Failed to submit transaction: {e}");
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                AxumJson(serde_json::json!({"error": format!("failed to submit tx: {e}")})),
+            );
+        }
+    };
+
+    // Record drip time
+    state.rate_limiter.insert(ip, now);
+
+    info!(
+        "Dripped {} BGD to {} (txid: {txid})",
+        state.drip_sats / 100_000_000,
+        req.address,
+    );
+
+    let txid_str = submit_result
+        .get("txid")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&txid.to_string())
+        .to_string();
+
+    (
+        axum::http::StatusCode::OK,
+        AxumJson(serde_json::json!({
+            "txid": txid_str,
+            "amount_bgd": state.drip_sats / 100_000_000,
+        })),
+    )
+}
+
+// ── Keypair loading ───────────────────────────────────────────────────────────
+
+fn load_or_generate_keypair(path: &PathBuf) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+    if path.exists() {
+        let content = std::fs::read_to_string(path)?;
+        let kf: KeypairFile = serde_json::from_str(&content)?;
+        let pk = hex::decode(&kf.public_key)?;
+        let sk = hex::decode(&kf.secret_key)?;
+        info!("Loaded keypair from {}", path.display());
+        Ok((pk, sk))
+    } else {
+        info!("Generating new keypair and saving to {}", path.display());
+        let kp = KeyPair::generate();
+        let kf = KeypairFile {
+            public_key: hex::encode(&kp.public_key),
+            secret_key: hex::encode(&kp.secret_key),
+        };
+        let json = serde_json::to_string_pretty(&kf)?;
+        std::fs::write(path, json)?;
+        Ok((kp.public_key.clone(), kp.secret_key.clone()))
+    }
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "bgd_faucet=info,tower_http=info".into()),
+        )
+        .init();
+
+    let cli = Cli::parse();
+
+    // Load or generate keypair
+    let (pk, sk) = load_or_generate_keypair(&cli.keypair_file)?;
+
+    // Compute faucet address
+    let faucet_address = DilithiumPublicKey(pk.clone()).address_hash();
+    let faucet_addr_hex = hex::encode(faucet_address);
+    info!("Faucet address: {faucet_addr_hex}");
+
+    let drip_sats = cli.drip_amount * 100_000_000; // BGD → satoshis
+
+    let state = Arc::new(FaucetState {
+        pk,
+        sk,
+        faucet_address,
+        rpc_url: cli.rpc_url.clone(),
+        drip_sats,
+        rate_limiter: DashMap::new(),
+        rate_limit_hours: cli.rate_limit_hours,
+    });
+
+    let cors = CorsLayer::permissive();
+
+    let app = Router::new()
+        .route("/", get(handle_root))
+        .route("/faucet", post(handle_faucet))
+        .route("/health", get(handle_health))
+        .layer(cors)
+        .with_state(state)
+        .into_make_service_with_connect_info::<SocketAddr>();
+
+    let bind_addr: SocketAddr = format!("0.0.0.0:{}", cli.port).parse()?;
+    info!("BGD Faucet listening on http://{bind_addr}");
+    info!("  RPC URL:       {}", cli.rpc_url);
+    info!("  Drip amount:   {} BGD ({drip_sats} sats)", cli.drip_amount);
+    info!("  Rate limit:    {}h per IP", cli.rate_limit_hours);
+
+    let listener = tokio::net::TcpListener::bind(bind_addr).await?;
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}

@@ -1,0 +1,28 @@
+[package]
+name        = "bgd-wallet"
+version.workspace    = true
+edition.workspace    = true
+authors.workspace    = true
+license.workspace    = true
+description = "HD wallet: post-quantum key generation, transaction building and signing"
+
+[dependencies]
+bgd-core   = { workspace = true }
+bgd-crypto = { workspace = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+thiserror  = { workspace = true }
+tracing    = { workspace = true }
+rand       = { workspace = true }
+hex        = { workspace = true }
+bincode    = { workspace = true }
+blake3     = { workspace = true }
+# Encrypted key storage
+argon2     = "0.5"
+aes-gcm    = "0.10"
+zeroize    = { version = "1", features = ["derive"] }
+# BIP39-compatible mnemonic
+bip39      = "2"
+
+[dev-dependencies]
+tempfile = "3"

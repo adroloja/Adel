@@ -1,0 +1,36 @@
+[package]
+name        = "bgd-node"
+version.workspace    = true
+edition.workspace    = true
+authors.workspace    = true
+license.workspace    = true
+description = "BITGOLD full node binary"
+
+[[bin]]
+name = "btg"
+path = "src/main.rs"
+
+[dependencies]
+bgd-core      = { workspace = true }
+bgd-crypto    = { workspace = true }
+bgd-consensus = { workspace = true }
+bgd-network   = { workspace = true }
+bgd-mempool   = { workspace = true }
+bgd-storage   = { workspace = true }
+bgd-wallet    = { workspace = true }
+bgd-rpc       = { workspace = true }
+tokio         = { workspace = true }
+clap          = { workspace = true }
+serde         = { workspace = true }
+serde_json    = { workspace = true }
+toml          = "0.8"
+thiserror     = { workspace = true }
+anyhow        = { workspace = true }
+tracing       = { workspace = true }
+tracing-subscriber = { workspace = true }
+hex           = { workspace = true }
+bincode       = { workspace = true }
+libp2p        = { workspace = true }
+async-trait   = "0.1"
+rpassword     = "7"
+reqwest       = { workspace = true }

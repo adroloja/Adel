@@ -1,0 +1,36 @@
+[package]
+name        = "bgd-crypto"
+version.workspace    = true
+edition.workspace    = true
+authors.workspace    = true
+license.workspace    = true
+description = "Post-quantum cryptography: Dilithium3, ML-KEM-768, BLAKE3"
+
+[dependencies]
+# Internal
+bgd-core           = { workspace = true }
+
+# Post-quantum
+pqcrypto-dilithium = { workspace = true }
+pqcrypto-kyber     = { workspace = true }
+pqcrypto-traits    = { workspace = true }
+
+# Hashing
+blake3 = { workspace = true }
+
+# Encoding
+bs58    = "0.5"
+hex     = { workspace = true }
+serde   = { workspace = true }
+
+# Utilities
+thiserror   = { workspace = true }
+zeroize     = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+hex       = { workspace = true }
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name    = "crypto_bench"
+harness = false

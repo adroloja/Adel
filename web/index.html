@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BITGOLD (BTG) — Post-Quantum Sound Money</title>
+  <meta name="description" content="BITGOLD is a post-quantum cryptocurrency using CRYSTALS-Dilithium3 signatures, RandomX CPU mining, and automatic PoW→PoS transition. 21M hard cap.">
+  <style>
+    :root {
+      --gold: #f4a228;
+      --gold-dark: #c47d10;
+      --bg: #0a0a0a;
+      --bg2: #111111;
+      --bg3: #1a1a1a;
+      --text: #e0e0e0;
+      --muted: #888;
+      --green: #4caf82;
+      --border: #2a2a2a;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; line-height: 1.6; }
+    a { color: var(--gold); text-decoration: none; }
+    a:hover { color: var(--gold-dark); }
+
+    /* NAV */
+    nav { background: var(--bg2); border-bottom: 1px solid var(--border); padding: 0 2rem; display: flex; align-items: center; justify-content: space-between; height: 60px; position: sticky; top: 0; z-index: 100; }
+    .nav-logo { font-size: 1.3rem; font-weight: 700; color: var(--gold); letter-spacing: 1px; }
+    .nav-links { display: flex; gap: 1.5rem; font-size: 0.95rem; }
+    .nav-links a { color: var(--text); }
+    .nav-links a:hover { color: var(--gold); }
+
+    /* HERO */
+    .hero { text-align: center; padding: 6rem 2rem 4rem; background: radial-gradient(ellipse at 50% 0%, #1a1200 0%, var(--bg) 70%); }
+    .hero-badge { display: inline-block; background: #1a1200; border: 1px solid var(--gold); color: var(--gold); font-size: 0.8rem; padding: 0.3rem 0.8rem; border-radius: 20px; margin-bottom: 1.5rem; letter-spacing: 1px; }
+    .hero h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); font-weight: 800; color: #fff; margin-bottom: 0.5rem; }
+    .hero h1 span { color: var(--gold); }
+    .hero-sub { font-size: 1.2rem; color: var(--muted); margin-bottom: 2.5rem; max-width: 600px; margin-left: auto; margin-right: auto; }
+    .hero-buttons { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+    .btn { padding: 0.75rem 1.8rem; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; transition: all 0.2s; border: none; }
+    .btn-primary { background: var(--gold); color: #000; }
+    .btn-primary:hover { background: var(--gold-dark); color: #000; }
+    .btn-outline { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+    .btn-outline:hover { background: var(--gold); color: #000; }
+
+    /* STATS */
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--border); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .stat { background: var(--bg2); padding: 1.5rem; text-align: center; }
+    .stat-value { font-size: 1.6rem; font-weight: 700; color: var(--gold); }
+    .stat-label { font-size: 0.8rem; color: var(--muted); margin-top: 0.25rem; text-transform: uppercase; letter-spacing: 1px; }
+
+    /* LIVE STATS */
+    .live-stats { background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem 2rem; max-width: 700px; margin: 3rem auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; }
+    .live-stat { text-align: center; }
+    .live-stat-value { font-size: 1.3rem; font-weight: 700; color: var(--green); font-family: monospace; }
+    .live-stat-label { font-size: 0.75rem; color: var(--muted); margin-top: 0.2rem; }
+    .live-dot { display: inline-block; width: 8px; height: 8px; background: var(--green); border-radius: 50%; margin-right: 6px; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+    /* SECTION */
+    section { padding: 4rem 2rem; max-width: 1000px; margin: 0 auto; }
+    .section-title { font-size: 1.8rem; font-weight: 700; margin-bottom: 0.5rem; }
+    .section-subtitle { color: var(--muted); margin-bottom: 2.5rem; }
+
+    /* FEATURES */
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.5rem; }
+    .feature { background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; transition: border-color 0.2s; }
+    .feature:hover { border-color: var(--gold); }
+    .feature-icon { font-size: 2rem; margin-bottom: 0.75rem; }
+    .feature h3 { font-size: 1rem; font-weight: 700; margin-bottom: 0.5rem; color: #fff; }
+    .feature p { font-size: 0.9rem; color: var(--muted); }
+
+    /* DOWNLOAD */
+    .download-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+    .download-card { background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; text-align: center; transition: border-color 0.2s; }
+    .download-card:hover { border-color: var(--gold); }
+    .download-icon { font-size: 2.5rem; margin-bottom: 0.75rem; }
+    .download-card h3 { font-size: 0.9rem; color: var(--text); margin-bottom: 0.75rem; }
+    .download-card .btn { width: 100%; font-size: 0.9rem; padding: 0.6rem 1rem; }
+
+    /* QUICKSTART */
+    .steps { display: flex; flex-direction: column; gap: 1rem; }
+    .step { display: flex; gap: 1.25rem; align-items: flex-start; }
+    .step-num { background: var(--gold); color: #000; font-weight: 700; min-width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0; }
+    .step-content h3 { font-size: 0.95rem; font-weight: 600; color: #fff; margin-bottom: 0.25rem; }
+    .step-content p { font-size: 0.9rem; color: var(--muted); }
+    code { background: var(--bg3); color: var(--green); padding: 0.15rem 0.4rem; border-radius: 4px; font-family: monospace; font-size: 0.85em; }
+    pre { background: var(--bg3); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-top: 0.5rem; overflow-x: auto; }
+    pre code { background: none; padding: 0; color: var(--green); font-size: 0.85rem; line-height: 1.8; }
+
+    /* TOKENOMICS */
+    .tokenomics { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+    .token-card { background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem; }
+    .token-card h4 { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem; }
+    .token-card .value { font-size: 1.3rem; font-weight: 700; color: var(--gold); }
+    .token-card .note { font-size: 0.8rem; color: var(--muted); margin-top: 0.25rem; }
+
+    /* FOOTER */
+    footer { background: var(--bg2); border-top: 1px solid var(--border); padding: 2rem; text-align: center; color: var(--muted); font-size: 0.85rem; }
+    .footer-links { display: flex; gap: 1.5rem; justify-content: center; flex-wrap: wrap; margin-bottom: 1rem; }
+    .footer-links a { color: var(--muted); }
+    .footer-links a:hover { color: var(--gold); }
+
+    @media (max-width: 600px) {
+      .nav-links { display: none; }
+      .hero { padding: 4rem 1rem 3rem; }
+    }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">₿ BITGOLD</div>
+  <div class="nav-links">
+    <a href="/explorer/">Explorer</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold/blob/main/MINING_GUIDE.md" target="_blank">Mining Guide</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold/blob/main/WHITEPAPER.md" target="_blank">Whitepaper</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold" target="_blank">GitHub</a>
+  </div>
+</nav>
+
+<!-- HERO -->
+<div class="hero">
+  <div class="hero-badge">🔒 POST-QUANTUM SECURE FROM BLOCK 0</div>
+  <h1>BIT<span>GOLD</span></h1>
+  <p class="hero-sub">The first CPU-mineable cryptocurrency built with NIST post-quantum cryptography from genesis. 21,000,000 BTG hard cap. No pre-mine.</p>
+  <div class="hero-buttons">
+    <a href="/explorer/" class="btn btn-primary">Block Explorer</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold/releases/latest" target="_blank" class="btn btn-outline">Download & Mine</a>
+  </div>
+</div>
+
+<!-- PROTOCOL STATS (hardcoded) -->
+<div class="stats">
+  <div class="stat"><div class="stat-value">21M</div><div class="stat-label">Hard Cap (BTG)</div></div>
+  <div class="stat"><div class="stat-value">50 BTG</div><div class="stat-label">Block Reward</div></div>
+  <div class="stat"><div class="stat-value">30s</div><div class="stat-label">Block Time</div></div>
+  <div class="stat"><div class="stat-value">RandomX</div><div class="stat-label">PoW Algorithm</div></div>
+  <div class="stat"><div class="stat-value">Dilithium3</div><div class="stat-label">Signatures</div></div>
+  <div class="stat"><div class="stat-value">2.5 min</div><div class="stat-label">BFT Finality</div></div>
+</div>
+
+<!-- LIVE NETWORK STATS -->
+<div style="max-width:1000px;margin:0 auto;padding:0 2rem">
+  <div class="live-stats" id="liveStats">
+    <div class="live-stat">
+      <div class="live-stat-value" id="liveHeight">—</div>
+      <div class="live-stat-label">Block Height</div>
+    </div>
+    <div class="live-stat">
+      <div class="live-stat-value" id="liveSupply">—</div>
+      <div class="live-stat-label">Supply Mined</div>
+    </div>
+    <div class="live-stat">
+      <div class="live-stat-value" id="liveMempool">—</div>
+      <div class="live-stat-label">Mempool Txs</div>
+    </div>
+    <div class="live-stat">
+      <div class="live-stat-value" id="livePhase">—</div>
+      <div class="live-stat-label">Network Phase</div>
+    </div>
+    <div class="live-stat" style="grid-column:1/-1;font-size:0.75rem;color:var(--muted)">
+      <span class="live-dot"></span>Live network data
+    </div>
+  </div>
+</div>
+
+<!-- FEATURES -->
+<section>
+  <div class="section-title">Why BITGOLD?</div>
+  <div class="section-subtitle">Built for the next 50 years, not just today.</div>
+  <div class="features">
+    <div class="feature">
+      <div class="feature-icon">🔐</div>
+      <h3>Post-Quantum Signatures</h3>
+      <p>CRYSTALS-Dilithium3 (FIPS 204, ML-DSA-65) — the NIST standard. Secure against quantum computers from block zero. No migration needed.</p>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">💻</div>
+      <h3>CPU Mining (RandomX)</h3>
+      <p>Mine with your laptop, desktop, or Raspberry Pi. RandomX resists ASICs and GPUs, keeping mining accessible to everyone.</p>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">🔒</div>
+      <h3>Hard Cap: 21,000,000 BTG</h3>
+      <p>Absolute maximum supply enforced in code. No governance can change it. 50 BTG per block, halving every 210,000 blocks.</p>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">⚡</div>
+      <h3>BFT Finality in 2.5 min</h3>
+      <p>Every 5 blocks, a BFT checkpoint makes transactions irreversible. No probabilistic finality — real mathematical certainty.</p>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">🔥</div>
+      <h3>Deflationary by Design</h3>
+      <p>30% of every transaction fee is permanently burned. After Phase 2, the total supply strictly decreases with every transaction.</p>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">🔄</div>
+      <h3>Automatic PoW → PoS</h3>
+      <p>When all 21M BTG are mined, the network automatically transitions to Proof-of-Stake. No hard fork. No human coordination.</p>
+    </div>
+  </div>
+</section>
+
+<!-- DOWNLOAD -->
+<section>
+  <div class="section-title">Start Mining</div>
+  <div class="section-subtitle">Download the node binary for your platform and start earning BTG.</div>
+  <div class="download-grid">
+    <div class="download-card">
+      <div class="download-icon">🐧</div>
+      <h3>Linux (x86_64)</h3>
+      <a href="https://github.com/YOUR_USERNAME/bitgold/releases/latest/download/btg-linux-x86_64" class="btn btn-primary">Download</a>
+    </div>
+    <div class="download-card">
+      <div class="download-icon">🪟</div>
+      <h3>Windows (x86_64)</h3>
+      <a href="https://github.com/YOUR_USERNAME/bitgold/releases/latest/download/btg-windows-x86_64.exe" class="btn btn-primary">Download</a>
+    </div>
+    <div class="download-card">
+      <div class="download-icon">🍎</div>
+      <h3>macOS (x86_64)</h3>
+      <a href="https://github.com/YOUR_USERNAME/bitgold/releases/latest/download/btg-macos-x86_64" class="btn btn-primary">Download</a>
+    </div>
+    <div class="download-card">
+      <div class="download-icon">🍓</div>
+      <h3>Raspberry Pi (ARM64)</h3>
+      <a href="https://github.com/YOUR_USERNAME/bitgold/releases/latest/download/btg-linux-aarch64" class="btn btn-primary">Download</a>
+    </div>
+  </div>
+</section>
+
+<!-- QUICK START -->
+<section>
+  <div class="section-title">Quick Start</div>
+  <div class="section-subtitle">Be mining in under 5 minutes.</div>
+  <div class="steps">
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">
+        <h3>Download the binary</h3>
+        <p>Choose your platform above and download the binary.</p>
+        <pre><code>chmod +x btg-linux-x86_64
+mv btg-linux-x86_64 btg</code></pre>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">
+        <h3>Create a wallet</h3>
+        <pre><code>./btg wallet --data-dir ./wallet new mywallet
+# Write down the 24-word seed — keep it safe offline</code></pre>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">
+        <h3>Create node.toml</h3>
+        <pre><code>[network]
+listen_addr     = "0.0.0.0:30333"
+bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333"]
+
+[storage]
+db_path = "./data/chaindb"
+
+[mining]
+enabled          = true
+threads          = 0
+coinbase_address = "YOUR_ADDRESS_HERE"
+
+[rpc]
+enabled     = true
+listen_addr = "127.0.0.1:8332"</code></pre>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">
+        <h3>Start mining</h3>
+        <pre><code>./btg start --config node.toml</code></pre>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:1.5rem">
+    <a href="https://github.com/YOUR_USERNAME/bitgold/blob/main/MINING_GUIDE.md" target="_blank" class="btn btn-outline">Full Mining Guide →</a>
+  </div>
+</section>
+
+<!-- TOKENOMICS -->
+<section>
+  <div class="section-title">Tokenomics</div>
+  <div class="section-subtitle">Simple, fair, and hard-coded in the protocol.</div>
+  <div class="tokenomics">
+    <div class="token-card"><h4>Max Supply</h4><div class="value">21,000,000</div><div class="note">BTG hard cap</div></div>
+    <div class="token-card"><h4>Initial Reward</h4><div class="value">50 BTG</div><div class="note">per block mined</div></div>
+    <div class="token-card"><h4>Halving</h4><div class="value">210,000</div><div class="note">blocks (~6.5 years)</div></div>
+    <div class="token-card"><h4>Fee Burn</h4><div class="value">30%</div><div class="note">of every fee, permanent</div></div>
+    <div class="token-card"><h4>Min Stake (PoS)</h4><div class="value">1,000 BTG</div><div class="note">to become validator</div></div>
+    <div class="token-card"><h4>Pre-mine</h4><div class="value">0 BTG</div><div class="note">fair launch</div></div>
+  </div>
+</section>
+
+<!-- FOOTER -->
+<footer>
+  <div class="footer-links">
+    <a href="/explorer/">Block Explorer</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold" target="_blank">GitHub</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold/blob/main/WHITEPAPER.md" target="_blank">Whitepaper</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold/blob/main/MINING_GUIDE.md" target="_blank">Mining Guide</a>
+    <a href="https://github.com/YOUR_USERNAME/bitgold/releases/latest" target="_blank">Releases</a>
+  </div>
+  <div>BITGOLD (BTG) — Post-Quantum Sound Money — Open Source (MIT)</div>
+</footer>
+
+<script>
+const RPC = '/api';
+
+async function rpc(method, params = []) {
+  try {
+    const r = await fetch(RPC, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    const j = await r.json();
+    return j.result;
+  } catch { return null; }
+}
+
+async function updateLiveStats() {
+  const [chain, mp] = await Promise.all([
+    rpc('getchaininfo'),
+    rpc('getmempoolinfo')
+  ]);
+  if (chain) {
+    document.getElementById('liveHeight').textContent = chain.blocks?.toLocaleString() ?? '—';
+    const supply = chain.total_supply ? (chain.total_supply / 1e8).toLocaleString(undefined, {maximumFractionDigits: 0}) + ' BTG' : '—';
+    document.getElementById('liveSupply').textContent = supply;
+    document.getElementById('livePhase').textContent = chain.phase ?? '—';
+  }
+  if (mp) {
+    document.getElementById('liveMempool').textContent = mp.tx_count ?? '—';
+  }
+}
+
+updateLiveStats();
+setInterval(updateLiveStats, 30000);
+</script>
+</body>
+</html>

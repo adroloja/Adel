@@ -1,0 +1,28 @@
+[package]
+name        = "bgd-consensus"
+version.workspace    = true
+edition.workspace    = true
+authors.workspace    = true
+license.workspace    = true
+description = "Consensus engines: PoW (RandomX) and PoS (BFT)"
+
+[features]
+default  = []
+# Enable the RandomX ASIC-resistant PoW hasher (requires cmake and C++ build tools).
+# Install cmake, then build with: cargo build --features bgd-consensus/pow
+pow      = ["dep:randomx-rs"]
+
+[dependencies]
+bgd-core   = { workspace = true }
+bgd-crypto = { workspace = true }
+randomx-rs = { version = "1", optional = true }
+serde      = { workspace = true }
+thiserror  = { workspace = true }
+tracing    = { workspace = true }
+parking_lot = { workspace = true }
+rayon      = { workspace = true }
+tokio      = { workspace = true }
+hex        = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

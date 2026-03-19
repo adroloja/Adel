@@ -1,0 +1,84 @@
+//! Genesis block construction.
+//!
+//! The genesis block is the same for all mainnet nodes.  It is mined offline
+//! (nonce already embedded) so that every new node can bootstrap without
+//! performing PoW for block 0.
+
+use bgd_core::{
+    block::{Block, BlockHeader},
+    merkle::compute_merkle_root,
+    params::{genesis_difficulty_target, INITIAL_BLOCK_REWARD},
+    transaction::{CoinbaseData, Transaction, TxFlags, TxInput, TxOutput},
+};
+
+/// Mainnet genesis timestamp: 2026-03-17 00:00:00 UTC in milliseconds.
+pub const GENESIS_TIMESTAMP_MS: u64 = 1_742_169_600_000;
+
+/// Coinbase message embedded in the genesis transaction.
+pub const GENESIS_MESSAGE: &[u8] =
+    b"BITGOLD Genesis Block - Post-Quantum Sound Money";
+
+/// Build the genesis block for mainnet (or testnet when `testnet = true`).
+///
+/// `miner_hash` is the 20-byte recipient address for the genesis coinbase
+/// reward.  Pass `[0u8; 20]` to send the reward to the burn address.
+///
+/// The returned block has `nonce = 0` because genesis difficulty is
+/// `U256::MAX >> 30`, which nearly every nonce satisfies immediately.
+pub fn build_genesis(miner_hash: [u8; 20], timestamp_ms: Option<u64>) -> Block {
+    let ts = timestamp_ms.unwrap_or(GENESIS_TIMESTAMP_MS);
+
+    // Build the genesis coinbase transaction.
+    let coinbase = Transaction {
+        version:       Transaction::VERSION,
+        flags:         TxFlags::COINBASE,
+        inputs:        vec![TxInput::coinbase()],
+        outputs:       vec![TxOutput::new(INITIAL_BLOCK_REWARD, miner_hash)],
+        lock_time:     0,
+        fee:           0,
+        signatures:    vec![],
+        coinbase_data: Some(CoinbaseData {
+            height:  0,
+            message: GENESIS_MESSAGE.to_vec(),
+        }),
+    };
+
+    // Merkle root from the single coinbase transaction.
+    let merkle_root = compute_merkle_root(&[coinbase.txid()]);
+
+    let header = BlockHeader::new_pow(
+        [0u8; 32],              // prev_hash = ZERO (genesis has no predecessor)
+        merkle_root.0,
+        ts,
+        0,                      // height = 0
+        genesis_difficulty_target(),
+    );
+
+    Block {
+        header,
+        transactions:        vec![coinbase],
+        validator_signatures: vec![],
+    }
+}
+
+/// Print a human-readable summary of the genesis block.
+pub fn print_genesis_info(block: &Block) {
+    let hash = block.hash();
+    let cb = block.coinbase().unwrap();
+    let reward_sat = cb.outputs.iter().map(|o| o.amount).sum::<u64>();
+    let reward_bgd = reward_sat as f64 / 1e8;
+    let msg = block
+        .transactions[0]
+        .coinbase_data
+        .as_ref()
+        .map(|d| String::from_utf8_lossy(&d.message).into_owned())
+        .unwrap_or_default();
+
+    println!("=== Genesis Block ===");
+    println!("  Hash:      {}", hex::encode(hash));
+    println!("  Timestamp: {}", block.header.timestamp);
+    println!("  Height:    {}", block.header.height);
+    println!("  Reward:    {:.8} BTG", reward_bgd);
+    println!("  Message:   {}", msg);
+    println!("  Txs:       {}", block.transactions.len());
+}

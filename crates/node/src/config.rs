@@ -1,0 +1,187 @@
+//! Node configuration loaded from a TOML file with per-section defaults.
+//!
+//! ## File format (`node.toml`)
+//!
+//! ```toml
+//! [network]
+//! listen_addr     = "0.0.0.0:30333"
+//! bootstrap_peers = []
+//! max_peers       = 128
+//!
+//! [storage]
+//! db_path = "./data/chaindb"
+//!
+//! [mining]
+//! enabled          = false
+//! threads          = 0          # 0 = all available CPUs
+//! coinbase_address = ""         # bech32m address; empty = burn address
+//!
+//! [rpc]
+//! enabled     = true
+//! listen_addr = "127.0.0.1:8332"
+//! auth_token  = ""
+//!
+//! [consensus]
+//! min_validator_stake = 100000000000  # 1 000 BTG in satoshis
+//! ```
+
+use std::path::{Path, PathBuf};
+use anyhow::Context as _;
+use serde::{Deserialize, Serialize};
+
+// ── Top-level config ──────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NodeConfig {
+    pub network:   NetworkSection,
+    pub storage:   StorageSection,
+    pub mining:    MiningSection,
+    pub rpc:       RpcSection,
+    pub consensus: ConsensusSection,
+
+    /// Set at runtime via `--testnet`; never written to TOML.
+    #[serde(skip)]
+    pub testnet: bool,
+}
+
+// ── Sections ──────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkSection {
+    /// Local TCP listen address for P2P (e.g. "0.0.0.0:30333").
+    pub listen_addr: String,
+    /// Multiaddr-format bootstrap peers to connect to on start.
+    pub bootstrap_peers: Vec<String>,
+    /// Maximum total peer connections.
+    pub max_peers: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StorageSection {
+    /// Path to the RocksDB directory.
+    pub db_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MiningSection {
+    /// Whether to run the CPU miner in the background.
+    pub enabled: bool,
+    /// Number of rayon worker threads (0 = all available CPUs).
+    pub threads: usize,
+    /// Bech32m address that receives block rewards.
+    /// Empty string defaults to the all-zero burn address.
+    pub coinbase_address: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RpcSection {
+    /// Whether the JSON-RPC HTTP server is enabled.
+    pub enabled: bool,
+    /// Address and port for the JSON-RPC server (e.g. "127.0.0.1:8332").
+    pub listen_addr: String,
+    /// Optional bearer token for authenticated endpoints (empty = disabled).
+    pub auth_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConsensusSection {
+    /// Minimum stake (satoshis) required to register as a validator.
+    pub min_validator_stake: u64,
+}
+
+// ── Default implementations ───────────────────────────────────────────────────
+
+impl Default for NetworkSection {
+    fn default() -> Self {
+        NetworkSection {
+            listen_addr:     "0.0.0.0:30333".into(),
+            bootstrap_peers: vec![],
+            max_peers:       128,
+        }
+    }
+}
+
+impl Default for StorageSection {
+    fn default() -> Self {
+        StorageSection { db_path: PathBuf::from("./data/chaindb") }
+    }
+}
+
+impl Default for MiningSection {
+    fn default() -> Self {
+        MiningSection { enabled: false, threads: 0, coinbase_address: String::new() }
+    }
+}
+
+impl Default for RpcSection {
+    fn default() -> Self {
+        RpcSection {
+            enabled:     true,
+            listen_addr: "127.0.0.1:8332".into(),
+            auth_token:  String::new(),
+        }
+    }
+}
+
+impl Default for ConsensusSection {
+    fn default() -> Self {
+        use bgd_core::params::MIN_STAKE;
+        ConsensusSection { min_validator_stake: MIN_STAKE }
+    }
+}
+
+// ── Loader ────────────────────────────────────────────────────────────────────
+
+impl NodeConfig {
+    /// Load configuration from a TOML file, merging over defaults.
+    pub fn from_file(path: &Path) -> anyhow::Result<Self> {
+        let content = std::fs::read_to_string(path)
+            .with_context(|| format!("reading config '{}'", path.display()))?;
+        toml::from_str(&content)
+            .with_context(|| format!("parsing config '{}'", path.display()))
+    }
+
+    /// Effective number of mining threads (resolves 0 → available CPUs).
+    pub fn mining_threads(&self) -> usize {
+        if self.mining.threads == 0 {
+            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+        } else {
+            self.mining.threads
+        }
+    }
+
+    /// Parse the coinbase address into a 20-byte hash, or return all-zero burn address.
+    ///
+    /// Accepts two formats:
+    /// - Bech32m (`btg1…`): produced by `bgd_core::address::Address::to_bech32()`
+    /// - Base58check (`3…`): produced by `btg wallet new` / `bgd_crypto::Address`
+    pub fn coinbase_hash(&self) -> [u8; 20] {
+        use bgd_core::address::Address;
+        if self.mining.coinbase_address.is_empty() {
+            return [0u8; 20];
+        }
+        // Try bech32m first (btg1…)
+        if let Ok(addr) = Address::from_bech32(&self.mining.coinbase_address) {
+            return addr.hash;
+        }
+        // Fall back to base58check (wallet format: version || blake3[32] || checksum)
+        // The first 20 bytes of the 32-byte BLAKE3 hash are identical to the
+        // 20-byte hash used by bgd_core::address::Address (both hash the same pubkey).
+        if let Ok(crypto_addr) = bgd_crypto::Address::from_base58check(&self.mining.coinbase_address) {
+            let mut hash = [0u8; 20];
+            hash.copy_from_slice(&crypto_addr.0[..20]);
+            return hash;
+        }
+        tracing::warn!(
+            addr = %self.mining.coinbase_address,
+            "invalid coinbase address, using burn address"
+        );
+        [0u8; 20]
+    }
+}

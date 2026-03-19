@@ -1,0 +1,22 @@
+[package]
+name = "bgd-genesis-gen"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Genesis block generator for BITGOLD mainnet/testnet"
+
+[[bin]]
+name = "bgd-genesis-gen"
+path = "src/main.rs"
+
+[dependencies]
+bgd-core       = { workspace = true }
+bgd-crypto     = { workspace = true }
+clap           = { workspace = true }
+serde          = { workspace = true }
+serde_json     = { workspace = true }
+bincode        = { workspace = true }
+anyhow         = { workspace = true }
+hex            = { workspace = true }
+chrono         = { workspace = true }

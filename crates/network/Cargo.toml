@@ -1,0 +1,25 @@
+[package]
+name        = "bgd-network"
+version.workspace    = true
+edition.workspace    = true
+authors.workspace    = true
+license.workspace    = true
+description = "P2P networking layer using libp2p"
+
+[dependencies]
+bgd-core   = { workspace = true }
+bgd-crypto = { workspace = true }
+libp2p     = { workspace = true, features = ["ping"] }
+tokio      = { workspace = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+bincode    = { workspace = true }
+bytes      = { workspace = true }
+thiserror  = { workspace = true }
+tracing    = { workspace = true }
+parking_lot = { workspace = true }
+dashmap    = { workspace = true }
+once_cell  = { workspace = true }
+rand       = { workspace = true }
+futures    = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+async-trait = "0.1"

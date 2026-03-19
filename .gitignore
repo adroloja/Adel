@@ -1,0 +1,11 @@
+/target/
+/data/
+*.env
+*.key
+*.secret
+keystore.json
+Cargo.lock.bak
+.DS_Store
+.idea/
+.vscode/
+*.log

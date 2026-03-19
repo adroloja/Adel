@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BITGOLD Explorer</title>
+  <style>
+    :root {
+      --gold: #f0a500;
+      --gold-light: #ffd166;
+      --gold-dark: #c88200;
+      --bg: #0d0d0d;
+      --bg2: #141414;
+      --bg3: #1c1c1c;
+      --border: #2a2a2a;
+      --text: #e8e8e8;
+      --text-muted: #888;
+      --green: #22c55e;
+      --red: #ef4444;
+      --blue: #60a5fa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; }
+
+    /* NAV */
+    nav {
+      background: var(--bg2);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      height: 56px;
+      gap: 24px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .nav-logo {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--gold);
+      text-decoration: none;
+      letter-spacing: 1px;
+    }
+    .nav-links { display: flex; gap: 4px; margin-left: auto; }
+    .nav-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      transition: all 0.15s;
+    }
+    .nav-links a:hover, .nav-links a.active { color: var(--gold); background: rgba(240,165,0,0.08); }
+
+    /* SEARCH */
+    .search-bar {
+      background: var(--bg3);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      gap: 8px;
+    }
+    .search-bar input {
+      flex: 1;
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+      max-width: 700px;
+    }
+    .search-bar input:focus { border-color: var(--gold); }
+    .search-bar input::placeholder { color: var(--text-muted); }
+    .btn {
+      background: var(--gold);
+      color: #000;
+      border: none;
+      padding: 8px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 13px;
+      transition: background 0.15s;
+    }
+    .btn:hover { background: var(--gold-light); }
+    .btn-outline {
+      background: transparent;
+      color: var(--gold);
+      border: 1px solid var(--gold);
+    }
+    .btn-outline:hover { background: rgba(240,165,0,0.1); }
+
+    /* LAYOUT */
+    .container { max-width: 1280px; margin: 0 auto; padding: 24px; }
+
+    /* STATS STRIP */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .stat-card {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .stat-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+    .stat-value { font-size: 18px; font-weight: 700; color: var(--gold); }
+    .stat-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+    /* GRID */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    /* PANEL */
+    .panel {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-title { font-weight: 600; font-size: 14px; }
+    .panel-action { font-size: 12px; color: var(--gold); text-decoration: none; }
+    .panel-action:hover { text-decoration: underline; }
+
+    /* TABLE */
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; padding: 10px 20px; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid var(--border); }
+    td { padding: 10px 20px; border-bottom: 1px solid rgba(42,42,42,0.5); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    .hash { font-family: 'Courier New', monospace; font-size: 12px; color: var(--blue); cursor: pointer; }
+    .hash:hover { text-decoration: underline; }
+    .hash-short { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge-green { background: rgba(34,197,94,0.15); color: var(--green); }
+    .badge-gold { background: rgba(240,165,0,0.15); color: var(--gold); }
+    .badge-blue { background: rgba(96,165,250,0.15); color: var(--blue); }
+    .text-right { text-align: right; }
+    .text-muted { color: var(--text-muted); }
+    .text-gold { color: var(--gold); }
+    .text-green { color: var(--green); }
+
+    /* DETAIL PAGE */
+    #page-detail { display: none; }
+    .detail-header {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 20px;
+    }
+    .detail-title { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+    .detail-subtitle { color: var(--text-muted); font-size: 12px; font-family: monospace; word-break: break-all; }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .detail-item { }
+    .detail-key { font-size: 11px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 3px; }
+    .detail-val { font-size: 14px; word-break: break-all; }
+    .back-btn { color: var(--text-muted); text-decoration: none; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; margin-bottom: 16px; cursor: pointer; }
+    .back-btn:hover { color: var(--text); }
+
+    /* LOADING / ERROR */
+    .loading { text-align: center; padding: 40px; color: var(--text-muted); }
+    .error-msg { background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); color: var(--red); border-radius: 8px; padding: 12px 16px; margin: 16px 0; font-size: 13px; }
+    .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--gold); border-radius: 50%; animation: spin 0.7s linear infinite; margin-bottom: 8px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* PAGINATION */
+    .pagination { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
+    .page-btn { background: var(--bg3); border: 1px solid var(--border); color: var(--text); padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+    .page-btn:hover { border-color: var(--gold); color: var(--gold); }
+    .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .page-info { font-size: 12px; color: var(--text-muted); margin-left: auto; }
+
+    /* FULL BLOCKS PAGE */
+    #page-blocks { display: none; }
+    #page-tx { display: none; }
+    #page-address { display: none; }
+  </style>
+</head>
+<body>
+
+<nav>
+  <a class="nav-logo" href="#" onclick="showHome()">⬡ BITGOLD</a>
+  <div class="nav-links">
+    <a href="#" onclick="showHome()" id="nav-home" class="active">Home</a>
+    <a href="#" onclick="showBlocksPage()" id="nav-blocks">Blocks</a>
+    <a href="/" style="color:var(--text-muted)">← Main Site</a>
+  </div>
+</nav>
+
+<div class="search-bar">
+  <input type="text" id="search-input" placeholder="Search by block height, block hash, transaction ID, or address..." />
+  <button class="btn" onclick="doSearch()">Search</button>
+</div>
+
+<!-- HOME PAGE -->
+<div id="page-home">
+  <div class="container">
+    <div class="stats-strip" id="stats-strip">
+      <div class="stat-card"><div class="stat-label">Block Height</div><div class="stat-value" id="s-height">—</div></div>
+      <div class="stat-card"><div class="stat-label">Total Supply</div><div class="stat-value" id="s-supply">—</div><div class="stat-sub">/ 21,000,000 BTG</div></div>
+      <div class="stat-card"><div class="stat-label">Difficulty</div><div class="stat-value" id="s-diff">—</div></div>
+      <div class="stat-card"><div class="stat-label">Mempool Txs</div><div class="stat-value" id="s-mempool">—</div></div>
+      <div class="stat-card"><div class="stat-label">Phase</div><div class="stat-value" id="s-phase">—</div></div>
+      <div class="stat-card"><div class="stat-label">Peers</div><div class="stat-value" id="s-peers">—</div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Latest Blocks</span>
+          <a class="panel-action" href="#" onclick="showBlocksPage()">View all →</a>
+        </div>
+        <div id="blocks-table-body">
+          <div class="loading"><div class="spinner"></div><br>Loading blocks…</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span class="panel-title">Latest Transactions</span>
+        </div>
+        <div id="txs-table-body">
+          <div class="loading"><div class="spinner"></div><br>Loading transactions…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- BLOCKS PAGE -->
+<div id="page-blocks">
+  <div class="container">
+    <h2 style="margin-bottom:16px;font-size:16px;">All Blocks</h2>
+    <div class="panel">
+      <div id="all-blocks-body">
+        <div class="loading"><div class="spinner"></div><br>Loading…</div>
+      </div>
+      <div class="pagination">
+        <button class="page-btn" id="btn-prev-blk" onclick="prevBlockPage()" disabled>← Prev</button>
+        <button class="page-btn" id="btn-next-blk" onclick="nextBlockPage()">Next →</button>
+        <span class="page-info" id="blocks-page-info"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- DETAIL PAGE (block or tx or address) -->
+<div id="page-detail">
+  <div class="container">
+    <span class="back-btn" onclick="goBack()">← Back</span>
+    <div id="detail-content"></div>
+  </div>
+</div>
+
+<script>
+  const API = '/api';
+  let chainHeight = 0;
+  let currentPage = 'home';
+  let blocksPage = 0;
+  const BLOCKS_PER_PAGE = 25;
+
+  // ── RPC helper ──────────────────────────────────────────────────────────────
+  async function rpc(method, params = []) {
+    const r = await fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 })
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+    return j.result;
+  }
+
+  // ── Formatting ───────────────────────────────────────────────────────────────
+  function sats(n) {
+    return (Number(n) / 1e8).toFixed(8).replace(/\.?0+$/, '') + ' BTG';
+  }
+  function shortHash(h) {
+    if (!h) return '—';
+    return h.length > 16 ? h.slice(0, 8) + '…' + h.slice(-8) : h;
+  }
+  function timeAgo(ts) {
+    const d = Math.floor(Date.now() / 1000) - ts;
+    if (d < 5) return 'just now';
+    if (d < 60) return d + 's ago';
+    if (d < 3600) return Math.floor(d / 60) + 'm ago';
+    if (d < 86400) return Math.floor(d / 3600) + 'h ago';
+    return Math.floor(d / 86400) + 'd ago';
+  }
+  function fmtTime(ts) {
+    return new Date(ts * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  }
+  function fmtDiff(d) {
+    const n = Number(d);
+    if (n > 1e12) return (n / 1e12).toFixed(2) + ' T';
+    if (n > 1e9) return (n / 1e9).toFixed(2) + ' G';
+    if (n > 1e6) return (n / 1e6).toFixed(2) + ' M';
+    if (n > 1e3) return (n / 1e3).toFixed(2) + ' K';
+    return n.toString();
+  }
+
+  // ── Nav ──────────────────────────────────────────────────────────────────────
+  function showPage(name) {
+    ['home', 'blocks', 'detail'].forEach(p => {
+      document.getElementById('page-' + p).style.display = (p === name) ? 'block' : 'none';
+    });
+    document.getElementById('nav-home').classList.toggle('active', name === 'home');
+    document.getElementById('nav-blocks').classList.toggle('active', name === 'blocks');
+    currentPage = name;
+  }
+  function showHome() { showPage('home'); loadHome(); }
+  function showBlocksPage() { showPage('blocks'); loadBlocksPage(); }
+  function goBack() { history.back ? history.back() : showHome(); showHome(); }
+
+  // ── Stats ────────────────────────────────────────────────────────────────────
+  async function loadStats() {
+    try {
+      const info = await rpc('getchaininfo');
+      chainHeight = info.height || 0;
+      document.getElementById('s-height').textContent = chainHeight.toLocaleString();
+      const supply = (info.total_supply || 0) / 1e8;
+      document.getElementById('s-supply').textContent = supply.toLocaleString('en', { maximumFractionDigits: 2 });
+      document.getElementById('s-diff').textContent = fmtDiff(info.difficulty || 0);
+      document.getElementById('s-phase').textContent = (supply >= 21_000_000) ? 'PoS' : 'PoW';
+    } catch (e) {
+      console.error('chaininfo:', e);
+    }
+    try {
+      const mp = await rpc('getmempoolinfo');
+      document.getElementById('s-mempool').textContent = (mp.size || 0).toLocaleString();
+    } catch {}
+    try {
+      const pi = await rpc('getpeerinfo');
+      document.getElementById('s-peers').textContent = Array.isArray(pi) ? pi.length : '—';
+    } catch {
+      document.getElementById('s-peers').textContent = '—';
+    }
+  }
+
+  // ── Latest Blocks ────────────────────────────────────────────────────────────
+  async function loadLatestBlocks() {
+    const el = document.getElementById('blocks-table-body');
+    try {
+      const count = await rpc('getblockcount');
+      const top = Math.max(0, count);
+      const promises = [];
+      for (let h = top; h >= Math.max(0, top - 9); h--) {
+        promises.push(rpc('getblockhash', [h]).then(hash => rpc('getblock', [hash])));
+      }
+      const blocks = await Promise.allSettled(promises);
+      const rows = blocks
+        .filter(r => r.status === 'fulfilled')
+        .map(r => r.value)
+        .map(b => `
+          <tr>
+            <td><span class="hash hash-short" onclick="showBlock('${b.hash}')" title="${b.hash}">${shortHash(b.hash)}</span></td>
+            <td class="text-gold">${(b.height || 0).toLocaleString()}</td>
+            <td>${(b.tx ? b.tx.length : (b.transactions ? b.transactions.length : 0))}</td>
+            <td class="text-muted">${b.time ? timeAgo(b.time) : '—'}</td>
+            <td class="text-right text-muted">${b.size ? (b.size / 1000).toFixed(1) + ' kB' : '—'}</td>
+          </tr>
+        `).join('');
+      el.innerHTML = `<table>
+        <thead><tr><th>Hash</th><th>Height</th><th>Txs</th><th>Age</th><th class="text-right">Size</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5" class="text-muted" style="padding:20px">No blocks yet</td></tr>'}</tbody>
+      </table>`;
+    } catch (e) {
+      el.innerHTML = `<div class="error-msg">Could not load blocks: ${e.message}</div>`;
+    }
+  }
+
+  // ── Latest Transactions ──────────────────────────────────────────────────────
+  async function loadLatestTxs() {
+    const el = document.getElementById('txs-table-body');
+    try {
+      const mp = await rpc('getrawmempool');
+      if (!Array.isArray(mp) || mp.length === 0) {
+        el.innerHTML = `<div style="padding:20px;color:var(--text-muted);text-align:center">Mempool is empty — all transactions confirmed</div>`;
+        return;
+      }
+      const rows = mp.slice(0, 10).map(txid => `
+        <tr>
+          <td><span class="hash hash-short" onclick="showTx('${txid}')" title="${txid}">${shortHash(txid)}</span></td>
+          <td><span class="badge badge-blue">Pending</span></td>
+          <td class="text-muted">mempool</td>
+        </tr>
+      `).join('');
+      el.innerHTML = `<table>
+        <thead><tr><th>TXID</th><th>Status</th><th>Block</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+    } catch (e) {
+      el.innerHTML = `<div style="padding:20px;color:var(--text-muted);text-align:center">Mempool unavailable</div>`;
+    }
+  }
+
+  // ── All Blocks (paginated) ───────────────────────────────────────────────────
+  async function loadBlocksPage() {
+    const el = document.getElementById('all-blocks-body');
+    el.innerHTML = '<div class="loading"><div class="spinner"></div><br>Loading…</div>';
+    try {
+      const count = await rpc('getblockcount');
+      chainHeight = count;
+      const top = count - blocksPage * BLOCKS_PER_PAGE;
+      const bottom = Math.max(0, top - BLOCKS_PER_PAGE + 1);
+      const promises = [];
+      for (let h = top; h >= bottom; h--) {
+        promises.push(rpc('getblockhash', [h]).then(hash => rpc('getblock', [hash])));
+      }
+      const settled = await Promise.allSettled(promises);
+      const blocks = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+      const rows = blocks.map(b => `
+        <tr>
+          <td class="text-gold">${(b.height || 0).toLocaleString()}</td>
+          <td><span class="hash hash-short" onclick="showBlock('${b.hash}')" title="${b.hash}">${shortHash(b.hash)}</span></td>
+          <td>${b.time ? fmtTime(b.time) : '—'}</td>
+          <td>${(b.tx ? b.tx.length : (b.transactions ? b.transactions.length : 0))}</td>
+          <td class="text-muted">${b.bits || '—'}</td>
+          <td class="text-right text-muted">${b.size ? (b.size / 1000).toFixed(1) + ' kB' : '—'}</td>
+        </tr>
+      `).join('');
+      el.innerHTML = `<table>
+        <thead><tr><th>Height</th><th>Hash</th><th>Time (UTC)</th><th>Txs</th><th>Bits</th><th class="text-right">Size</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" class="text-muted" style="padding:20px">No blocks</td></tr>'}</tbody>
+      </table>`;
+
+      const totalPages = Math.ceil((count + 1) / BLOCKS_PER_PAGE);
+      document.getElementById('blocks-page-info').textContent = `Page ${blocksPage + 1} / ${totalPages}`;
+      document.getElementById('btn-prev-blk').disabled = blocksPage === 0;
+      document.getElementById('btn-next-blk').disabled = bottom <= 0;
+    } catch (e) {
+      el.innerHTML = `<div class="error-msg">Error: ${e.message}</div>`;
+    }
+  }
+  function prevBlockPage() { if (blocksPage > 0) { blocksPage--; loadBlocksPage(); } }
+  function nextBlockPage() { blocksPage++; loadBlocksPage(); }
+
+  // ── Block Detail ─────────────────────────────────────────────────────────────
+  async function showBlock(hash) {
+    showPage('detail');
+    const el = document.getElementById('detail-content');
+    el.innerHTML = '<div class="loading"><div class="spinner"></div><br>Loading block…</div>';
+    try {
+      const b = await rpc('getblock', [hash]);
+      const txList = (b.tx || b.transactions || []);
+      const txRows = txList.map(txid => `
+        <tr><td><span class="hash" onclick="showTx('${txid}')">${shortHash(txid)}</span></td></tr>
+      `).join('');
+      el.innerHTML = `
+        <div class="detail-header">
+          <div class="detail-title">Block #${(b.height || 0).toLocaleString()}</div>
+          <div class="detail-subtitle">${b.hash}</div>
+          <div class="detail-grid">
+            <div class="detail-item"><div class="detail-key">Height</div><div class="detail-val">${(b.height || 0).toLocaleString()}</div></div>
+            <div class="detail-item"><div class="detail-key">Time</div><div class="detail-val">${b.time ? fmtTime(b.time) : '—'}</div></div>
+            <div class="detail-item"><div class="detail-key">Transactions</div><div class="detail-val">${txList.length}</div></div>
+            <div class="detail-item"><div class="detail-key">Nonce</div><div class="detail-val">${b.nonce ?? '—'}</div></div>
+            <div class="detail-item"><div class="detail-key">Bits</div><div class="detail-val">${b.bits || '—'}</div></div>
+            <div class="detail-item"><div class="detail-key">Size</div><div class="detail-val">${b.size ? (b.size / 1000).toFixed(2) + ' kB' : '—'}</div></div>
+            <div class="detail-item"><div class="detail-key">Previous Block</div><div class="detail-val"><span class="hash" onclick="showBlock('${b.previousblockhash}')">${shortHash(b.previousblockhash)}</span></div></div>
+            <div class="detail-item"><div class="detail-key">Merkle Root</div><div class="detail-val" style="font-family:monospace;font-size:11px">${b.merkleroot || '—'}</div></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Transactions (${txList.length})</span></div>
+          <table><thead><tr><th>TXID</th></tr></thead><tbody>${txRows || '<tr><td class="text-muted">No transactions</td></tr>'}</tbody></table>
+        </div>
+      `;
+    } catch (e) {
+      el.innerHTML = `<div class="error-msg">Error loading block: ${e.message}</div>`;
+    }
+  }
+
+  // ── Tx Detail ────────────────────────────────────────────────────────────────
+  async function showTx(txid) {
+    showPage('detail');
+    const el = document.getElementById('detail-content');
+    el.innerHTML = '<div class="loading"><div class="spinner"></div><br>Loading transaction…</div>';
+    try {
+      const tx = await rpc('getrawtransaction', [txid, true]);
+      const inputs = (tx.vin || tx.inputs || []);
+      const outputs = (tx.vout || tx.outputs || []);
+      const inRows = inputs.map((i, idx) => `
+        <tr>
+          <td class="text-muted">${idx}</td>
+          <td><span class="hash">${i.txid ? shortHash(i.txid) : '—'}</span></td>
+          <td class="text-muted">${i.vout ?? '—'}</td>
+          <td>${i.coinbase ? '<span class="badge badge-gold">coinbase</span>' : ''}</td>
+        </tr>
+      `).join('');
+      const outRows = outputs.map((o, idx) => `
+        <tr>
+          <td class="text-muted">${idx}</td>
+          <td><span class="hash" onclick="showAddress('${o.address || o.scriptpubkey_address || ''}')">${o.address || o.scriptpubkey_address || '—'}</span></td>
+          <td class="text-right text-gold">${sats(o.value || o.amount || 0)}</td>
+        </tr>
+      `).join('');
+      el.innerHTML = `
+        <div class="detail-header">
+          <div class="detail-title">Transaction</div>
+          <div class="detail-subtitle">${txid}</div>
+          <div class="detail-grid">
+            <div class="detail-item"><div class="detail-key">Block</div><div class="detail-val">${tx.blockhash ? `<span class="hash" onclick="showBlock('${tx.blockhash}')">${shortHash(tx.blockhash)}</span>` : '<span class="badge badge-blue">Unconfirmed</span>'}</div></div>
+            <div class="detail-item"><div class="detail-key">Confirmations</div><div class="detail-val">${tx.confirmations ?? '0 (pending)'}</div></div>
+            <div class="detail-item"><div class="detail-key">Size</div><div class="detail-val">${tx.size ? tx.size + ' bytes' : '—'}</div></div>
+            <div class="detail-item"><div class="detail-key">Fee</div><div class="detail-val">${tx.fee !== undefined ? sats(tx.fee) : '—'}</div></div>
+          </div>
+        </div>
+        <div class="panel" style="margin-bottom:16px">
+          <div class="panel-header"><span class="panel-title">Inputs (${inputs.length})</span></div>
+          <table><thead><tr><th>#</th><th>Prev TxID</th><th>Vout</th><th></th></tr></thead>
+          <tbody>${inRows || '<tr><td colspan="4" class="text-muted">No inputs</td></tr>'}</tbody></table>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">Outputs (${outputs.length})</span></div>
+          <table><thead><tr><th>#</th><th>Address</th><th class="text-right">Amount</th></tr></thead>
+          <tbody>${outRows || '<tr><td colspan="3" class="text-muted">No outputs</td></tr>'}</tbody></table>
+        </div>
+      `;
+    } catch (e) {
+      el.innerHTML = `<div class="error-msg">Error loading transaction: ${e.message}</div>`;
+    }
+  }
+
+  // ── Address Detail ───────────────────────────────────────────────────────────
+  async function showAddress(addr) {
+    if (!addr) return;
+    showPage('detail');
+    const el = document.getElementById('detail-content');
+    el.innerHTML = '<div class="loading"><div class="spinner"></div><br>Loading address…</div>';
+    try {
+      const info = await rpc('getaddressinfo', [addr]);
+      const utxos = (info.utxos || []);
+      const utxoRows = utxos.map(u => `
+        <tr>
+          <td><span class="hash" onclick="showTx('${u.txid}')">${shortHash(u.txid)}</span></td>
+          <td class="text-muted">${u.vout}</td>
+          <td class="text-right text-gold">${sats(u.value)}</td>
+          <td class="text-muted">${u.height ? u.height.toLocaleString() : 'pending'}</td>
+        </tr>
+      `).join('');
+      const totalBalance = utxos.reduce((s, u) => s + (u.value || 0), 0);
+      el.innerHTML = `
+        <div class="detail-header">
+          <div class="detail-title">Address</div>
+          <div class="detail-subtitle">${addr}</div>
+          <div class="detail-grid">
+            <div class="detail-item"><div class="detail-key">Balance</div><div class="detail-val text-gold" style="font-size:20px">${sats(totalBalance)}</div></div>
+            <div class="detail-item"><div class="detail-key">UTXOs</div><div class="detail-val">${utxos.length}</div></div>
+            <div class="detail-item"><div class="detail-key">Total Received</div><div class="detail-val">${info.total_received !== undefined ? sats(info.total_received) : '—'}</div></div>
+            <div class="detail-item"><div class="detail-key">Total Sent</div><div class="detail-val">${info.total_sent !== undefined ? sats(info.total_sent) : '—'}</div></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">UTXOs (${utxos.length})</span></div>
+          <table><thead><tr><th>TxID</th><th>Output</th><th class="text-right">Amount</th><th>Block</th></tr></thead>
+          <tbody>${utxoRows || '<tr><td colspan="4" class="text-muted" style="padding:20px">No UTXOs found</td></tr>'}</tbody></table>
+        </div>
+      `;
+    } catch (e) {
+      el.innerHTML = `<div class="error-msg">Error loading address: ${e.message}</div>`;
+    }
+  }
+
+  // ── Search ───────────────────────────────────────────────────────────────────
+  async function doSearch() {
+    const q = document.getElementById('search-input').value.trim();
+    if (!q) return;
+
+    // Height (all digits)
+    if (/^\d+$/.test(q)) {
+      try {
+        const hash = await rpc('getblockhash', [parseInt(q)]);
+        showBlock(hash);
+        return;
+      } catch {}
+    }
+    // 64-char hex → could be block hash or txid
+    if (/^[0-9a-fA-F]{64}$/.test(q)) {
+      try {
+        await rpc('getblock', [q]);
+        showBlock(q);
+        return;
+      } catch {}
+      try {
+        await rpc('getrawtransaction', [q, true]);
+        showTx(q);
+        return;
+      } catch {}
+    }
+    // btg1... address
+    if (/^(btg1|tbtg1)/i.test(q)) {
+      showAddress(q);
+      return;
+    }
+    alert('No result found for: ' + q);
+  }
+
+  document.getElementById('search-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') doSearch();
+  });
+
+  // ── Init ─────────────────────────────────────────────────────────────────────
+  async function loadHome() {
+    await Promise.allSettled([loadStats(), loadLatestBlocks(), loadLatestTxs()]);
+  }
+
+  showPage('home');
+  loadHome();
+  setInterval(loadHome, 30000); // refresh every 30s
+</script>
+</body>
+</html>

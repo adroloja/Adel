@@ -1,0 +1,26 @@
+[package]
+name = "bgd-bench"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Transaction throughput benchmark for BITGOLD"
+
+[[bin]]
+name = "bgd-bench"
+path = "src/main.rs"
+
+[dependencies]
+bgd-core    = { workspace = true }
+bgd-crypto  = { workspace = true }
+bgd-wallet  = { workspace = true }
+clap        = { workspace = true }
+reqwest     = { workspace = true }
+tokio       = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+anyhow      = { workspace = true }
+hex         = { workspace = true }
+bincode     = { workspace = true }
+csv         = "1"
+chrono      = { workspace = true }

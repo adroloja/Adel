@@ -1,0 +1,56 @@
+# BITGOLD node configuration
+# Copy this file to your data directory and edit as needed.
+# Launch with: bgd start --config node.toml
+
+# ── Network ───────────────────────────────────────────────────────────────────
+
+[network]
+# Local TCP listen address for peer-to-peer connections.
+listen_addr = "0.0.0.0:30333"
+
+# Multiaddr-format bootstrap peers.  Leave empty to rely on mDNS / Kademlia.
+bootstrap_peers = [
+  # "/ip4/51.158.66.224/tcp/30333/p2p/12D3KooW...",
+]
+
+# Maximum total peer connections (inbound + outbound).
+max_peers = 128
+
+# ── Storage ───────────────────────────────────────────────────────────────────
+
+[storage]
+# Path to the RocksDB chain database directory.
+db_path = "./data/chaindb"
+
+# ── Mining ────────────────────────────────────────────────────────────────────
+
+[mining]
+# Set to true to run the RandomX CPU miner.
+enabled = false
+
+# Number of miner threads (0 = use all available CPU cores).
+threads = 0
+
+# Bech32m address for coinbase block rewards.
+# Leave empty to send rewards to the burn address.
+coinbase_address = ""
+
+# ── RPC ───────────────────────────────────────────────────────────────────────
+
+[rpc]
+# Set to false to disable the JSON-RPC HTTP server.
+enabled = true
+
+# Address and port for the JSON-RPC server.
+listen_addr = "127.0.0.1:8332"
+
+# Optional bearer token for authenticated admin endpoints.
+# Leave empty to disable authentication (safe for local nodes).
+auth_token = ""
+
+# ── Consensus ─────────────────────────────────────────────────────────────────
+
+[consensus]
+# Minimum stake (satoshis) required to register as a validator.
+# Default: 1,000 BGD = 100,000,000,000 satoshis.
+min_validator_stake = 100000000000
