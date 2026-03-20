@@ -79,6 +79,9 @@ impl Node {
         );
         info!(peer_id = %swarm.local_peer_id, "P2P node started");
 
+        // Inform the swarm of our current chain height so remote peers can sync from us.
+        swarm.update_local_height(store.get_chain_height()).await.ok();
+
         // Connect bootstrap peers from config.
         for peer_addr in &cfg.network.bootstrap_peers {
             match peer_addr.parse::<libp2p::Multiaddr>() {
@@ -195,11 +198,13 @@ impl Node {
                     let new_tip = read_tip(&store);
                     tip_tx.send(new_tip).ok();
 
-                    // Broadcast to peers.
+                    // Broadcast to peers and update their view of our height.
                     let swarm2 = Arc::clone(&swarm);
                     let block = mined.block.clone();
+                    let h = mined.block.height();
                     tokio::spawn(async move {
                         let _ = swarm2.broadcast_block(block).await;
+                        let _ = swarm2.update_local_height(h).await;
                     });
 
                     info!(
@@ -278,7 +283,10 @@ async fn handle_network_event(
 
                     let swarm2 = Arc::clone(swarm);
                     let blk = *block;
-                    tokio::spawn(async move { let _ = swarm2.broadcast_block(blk).await; });
+                    tokio::spawn(async move {
+                        let _ = swarm2.broadcast_block(blk).await;
+                        let _ = swarm2.update_local_height(height).await;
+                    });
                 }
                 Err(e) => warn!(from = %from, height, "store block: {e}"),
             }

@@ -10,7 +10,7 @@ listen_addr = "0.0.0.0:30333"
 
 # Multiaddr-format bootstrap peers.  Leave empty to rely on mDNS / Kademlia.
 bootstrap_peers = [
-  # "/ip4/51.158.66.224/tcp/30333/p2p/12D3KooW...",
+  "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWDDFDsjL1cqqoZjAdGRU5Z5qaQ82n3DTjGc4FsKCmicFr",
 ]
 
 # Maximum total peer connections (inbound + outbound).

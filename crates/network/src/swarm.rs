@@ -161,6 +161,10 @@ impl SwarmManager {
         rx.await.map_err(|_| NetworkError::ChannelClosed)
     }
 
+    pub async fn update_local_height(&self, height: u64) -> Result<(), NetworkError> {
+        self.send(NetworkCommand::UpdateLocalHeight(height)).await
+    }
+
     async fn send(&self, cmd: NetworkCommand) -> Result<(), NetworkError> {
         self.cmd_tx.send(cmd).await.map_err(|_| NetworkError::ChannelClosed)
     }
@@ -275,6 +279,7 @@ async fn swarm_task(
     // pending_responses: maps our opaque BlockRequestId → (InboundRequestId, ResponseChannel)
     let mut pending_resp: HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)> = HashMap::new();
     let mut next_resp_id: u64 = 0;
+    let mut local_height: u64 = 0;
     let mut maintenance = tokio::time::interval(Duration::from_secs(30));
     let block_topic_hash: TopicHash = block_topic.hash();
     let tx_topic_hash:    TopicHash = tx_topic.hash();
@@ -287,6 +292,7 @@ async fn swarm_task(
                 handle_swarm_event(
                     event, &mut swarm, &peer_manager,
                     &event_tx, &mut ibd, &mut pending_resp, &mut next_resp_id,
+                    local_height,
                     &block_topic_hash, &tx_topic_hash, &bft_topic_hash,
                 ).await;
             }
@@ -295,6 +301,7 @@ async fn swarm_task(
                     None => break,
                     Some(cmd) => handle_command(
                         cmd, &mut swarm, &peer_manager, &mut ibd, &mut pending_resp,
+                        &mut local_height,
                     ).await,
                 }
             }
@@ -319,6 +326,7 @@ async fn handle_swarm_event(
     ibd: &mut Option<IbdState>,
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,
     next_resp_id: &mut u64,
+    local_height: u64,
     block_topic: &TopicHash,
     tx_topic: &TopicHash,
     bft_topic: &TopicHash,
@@ -352,7 +360,7 @@ async fn handle_swarm_event(
         SwarmEvent::Behaviour(behaviour_event) => {
             handle_behaviour_event(
                 behaviour_event, swarm, peer_manager, event_tx, ibd,
-                pending_resp, next_resp_id, block_topic, tx_topic, bft_topic,
+                pending_resp, next_resp_id, local_height, block_topic, tx_topic, bft_topic,
             ).await;
         }
         _ => {}
@@ -367,6 +375,7 @@ async fn handle_behaviour_event(
     ibd: &mut Option<IbdState>,
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,
     next_resp_id: &mut u64,
+    local_height: u64,
     block_topic: &TopicHash,
     tx_topic: &TopicHash,
     bft_topic: &TopicHash,
@@ -462,10 +471,9 @@ async fn handle_behaviour_event(
                 request_response::Message::Request { request_id, request, channel } => {
                     match request {
                         SyncRequest::GetStatus => {
-                            // Respond with placeholder (caller should provide status, but for simplicity respond here)
                             let _ = swarm.behaviour_mut().request_response.send_response(
                                 channel,
-                                SyncResponse::Status { best_height: 0, best_hash: bgd_core::Hash256::ZERO },
+                                SyncResponse::Status { best_height: local_height, best_hash: bgd_core::Hash256::ZERO },
                             );
                         }
                         SyncRequest::GetBlocks { start_height, max_count } => {
@@ -591,6 +599,7 @@ async fn handle_command(
     peer_manager: &PeerManager,
     ibd: &mut Option<IbdState>,
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,
+    local_height: &mut u64,
 ) {
     match cmd {
         NetworkCommand::BroadcastBlock(block) => {
@@ -625,7 +634,7 @@ async fn handle_command(
         NetworkCommand::DisconnectPeer(peer_id) => {
             let _ = swarm.disconnect_peer_id(peer_id);
         }
-        NetworkCommand::StartIbd { local_height, target_height } => {
+        NetworkCommand::StartIbd { local_height: ibd_start, target_height } => {
             // Find a connected peer to sync from
             let peers = peer_manager.all();
             if let Some(peer) = peers.first() {
@@ -634,14 +643,14 @@ async fn handle_command(
                     let rid = swarm.behaviour_mut().request_response.send_request(
                         &peer_id,
                         SyncRequest::GetBlocks {
-                            start_height: local_height,
+                            start_height: ibd_start,
                             max_count: SYNC_BATCH_SIZE,
                         },
                     );
                     *ibd = Some(IbdState {
                         sync_peer: peer_id,
                         target_height,
-                        next_height: local_height,
+                        next_height: ibd_start,
                         pending: Some(rid),
                     });
                 }
@@ -655,6 +664,9 @@ async fn handle_command(
         }
         NetworkCommand::GetPeers(reply) => {
             let _ = reply.send(peer_manager.all());
+        }
+        NetworkCommand::UpdateLocalHeight(h) => {
+            *local_height = h;
         }
     }
 }

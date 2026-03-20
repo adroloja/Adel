@@ -42,4 +42,6 @@ pub enum NetworkCommand {
     SendBlocks { request_id: BlockRequestId, blocks: Vec<Block> },
     /// Query current peer list
     GetPeers(tokio::sync::oneshot::Sender<Vec<crate::peer::PeerInfo>>),
+    /// Update the local chain height so we can answer GetStatus requests correctly
+    UpdateLocalHeight(u64),
 }
