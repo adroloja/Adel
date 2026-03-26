@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Genesis block generator for BITGOLD mainnet/testnet"
+description = "Genesis block generator for Adel mainnet/testnet"
 
 [[bin]]
 name = "bgd-genesis-gen"

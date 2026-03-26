@@ -153,7 +153,7 @@ impl ValidatorSet {
 pub struct RegisterStakeRequest {
     /// Full Dilithium3 public key (1,952 bytes).
     pub pubkey: Vec<u8>,
-    /// Amount of BTG to stake, in satoshis.
+    /// Amount of ADL to stake, in satoshis.
     pub stake: u64,
     /// Address that will receive staking rewards.
     pub reward_address: [u8; 20],

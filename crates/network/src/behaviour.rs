@@ -89,7 +89,7 @@ where T: AsyncWrite + Unpin + Send, V: Serialize {
 // ── Composite behaviour ───────────────────────────────────────────────────────
 
 #[derive(NetworkBehaviour)]
-pub struct BitgoldBehaviour {
+pub struct AdelBehaviour {
     pub gossipsub:        gossipsub::Behaviour,
     pub kademlia:         kad::Behaviour<MemoryStore>,
     pub identify:         identify::Behaviour,

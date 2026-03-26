@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Transaction throughput benchmark for BITGOLD"
+description = "Transaction throughput benchmark for Adel"
 
 [[bin]]
 name = "bgd-bench"

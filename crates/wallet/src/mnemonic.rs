@@ -1,4 +1,4 @@
-//! BIP39-compatible 24-word mnemonic for BITGOLD wallets.
+//! BIP39-compatible 24-word mnemonic for Adel wallets.
 //!
 //! ## Design
 //!

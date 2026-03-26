@@ -1,4 +1,4 @@
-//! BITGOLD Genesis Block Generator
+//! Adel Genesis Block Generator
 //!
 //! Builds a deterministic genesis block and writes it as both binary (bincode)
 //! and JSON to the specified output directory.
@@ -19,14 +19,14 @@ use bgd_core::{
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-genesis-gen", about = "BITGOLD genesis block generator")]
+#[command(name = "bgd-genesis-gen", about = "Adel genesis block generator")]
 struct Cli {
     /// Timestamp in milliseconds (default: current time)
     #[arg(long)]
     timestamp_ms: Option<u64>,
 
     /// Arbitrary miner message embedded in the coinbase
-    #[arg(long, default_value = "BITGOLD Genesis Block - Post-Quantum Sound Money")]
+    #[arg(long, default_value = "Adel Genesis Block - Post-Quantum Sound Money")]
     message: String,
 
     /// Miner address as 40-char hex (20 bytes). Default: burn address (all zeros)
@@ -138,14 +138,14 @@ fn main() -> Result<()> {
     let timestamp_str = fmt_timestamp_rfc3339(timestamp_ms);
 
     // Print summary
-    println!("=== BITGOLD Genesis Block ===");
+    println!("=== Adel Genesis Block ===");
     println!("  {:<16} {}", "Network:", network_name);
     println!("  {:<16} {}", "Hash:", block_hash_hex);
     println!("  {:<16} {}", "Timestamp:", timestamp_str);
     println!("  {:<16} {}", "Message:", cli.message);
     println!("  {:<16} {}", "Miner:", miner_hex);
     println!(
-        "  {:<16} {:.8} BGD",
+        "  {:<16} {:.8} ADL",
         "Reward:",
         INITIAL_BLOCK_REWARD as f64 / 100_000_000.0
     );

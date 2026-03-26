@@ -1,4 +1,4 @@
-//! `bgd-crypto` — Post-quantum cryptographic primitives for BITGOLD.
+//! `bgd-crypto` — Post-quantum cryptographic primitives for Adel.
 //!
 //! ## Module overview
 //!

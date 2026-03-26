@@ -1,4 +1,4 @@
-//! BITGOLD transaction throughput benchmark.
+//! Adel transaction throughput benchmark.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,9 +24,9 @@ enum BenchMode {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-bench", about = "BITGOLD transaction throughput benchmark")]
+#[command(name = "bgd-bench", about = "Adel transaction throughput benchmark")]
 struct Cli {
-    /// JSON-RPC URL of the BITGOLD node
+    /// JSON-RPC URL of the Adel node
     #[arg(long, default_value = "http://127.0.0.1:8332")]
     rpc_url: String,
 
@@ -406,7 +406,7 @@ fn write_csv(records: &[TxRecord], path: &PathBuf) -> Result<()> {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    println!("BITGOLD Transaction Benchmark");
+    println!("Adel Transaction Benchmark");
     println!("  Mode:       {:?}", cli.mode);
     println!("  RPC URL:    {}", cli.rpc_url);
     println!("  Count:      {}", cli.count);

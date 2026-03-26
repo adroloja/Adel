@@ -46,7 +46,7 @@ pub const SK_SIZE: usize = 4_032;
 pub const SIG_SIZE: usize = 3_309;
 /// Address size in bytes (full BLAKE3 digest of the public key).
 pub const ADDR_SIZE: usize = 32;
-/// Base58Check version byte identifying a BITGOLD address.
+/// Base58Check version byte identifying an Adel address.
 const ADDR_VERSION: u8 = 0x42; // 'B'
 /// Checksum appended to base58check-encoded addresses (bytes).
 const CHECKSUM_LEN: usize = 4;
@@ -162,7 +162,7 @@ impl KeyPair {
         sign(message, &self.secret_key)
     }
 
-    /// Derive the canonical BITGOLD [`Address`] from this keypair's public key.
+    /// Derive the canonical Adel [`Address`] from this keypair's public key.
     pub fn address(&self) -> Address {
         Address::from_pubkey(&self.public_key)
     }
@@ -249,7 +249,7 @@ pub fn verify(message: &[u8], signature: &Signature, public_key: &[u8]) -> bool 
 
 // ── Address ───────────────────────────────────────────────────────────────────
 
-/// A 32-byte BITGOLD address derived as `BLAKE3(dilithium3_public_key)`.
+/// A 32-byte Adel address derived as `BLAKE3(dilithium3_public_key)`.
 ///
 /// ## On-wire vs. display
 ///
@@ -473,14 +473,14 @@ mod tests {
     #[test]
     fn sign_produces_correct_size() {
         let kp  = KeyPair::generate();
-        let sig = sign(b"bitgold test message", &kp.secret_key);
+        let sig = sign(b"adel test message", &kp.secret_key);
         assert_eq!(sig.0.len(), SIG_SIZE, "signature must be {SIG_SIZE} bytes");
     }
 
     #[test]
     fn sign_verify_roundtrip() {
         let kp  = KeyPair::generate();
-        let msg = b"BITGOLD post-quantum transaction";
+        let msg = b"ADEL post-quantum transaction";
         let sig = sign(msg, &kp.secret_key);
         assert!(verify(msg, &sig, &kp.public_key));
     }

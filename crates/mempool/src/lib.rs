@@ -11,7 +11,7 @@
 //! | Parameter              | Value          | Notes                            |
 //! |------------------------|----------------|----------------------------------|
 //! | Max transactions       | 50,000         | Evicts lowest fee-rate on full   |
-//! | Min fee                | 1 sat          | 0.00000001 BTG                   |
+//! | Min fee                | 1 sat          | 0.00000001 ADL                   |
 //! | Max tx size            | 100 KiB        | PQ sigs are ~3.3 KiB each        |
 //! | Max future lock_time   | 7,200 s        | 2 hours                          |
 //! | TTL                    | 259,200 s      | 72 hours                         |
@@ -39,7 +39,7 @@ use bgd_crypto::{dilithium, DilithiumPublicKey, DilithiumSignature, PK_SIZE};
 /// Maximum number of transactions held in the mempool at once.
 pub const MEMPOOL_CAPACITY: usize = 50_000;
 
-/// Minimum fee required to enter the mempool (1 satoshi = 0.00000001 BTG).
+/// Minimum fee required to enter the mempool (1 satoshi = 0.00000001 ADL).
 pub const MEMPOOL_MIN_FEE: u64 = 1;
 
 /// Maximum wire size of a single transaction in bytes (100 KiB).

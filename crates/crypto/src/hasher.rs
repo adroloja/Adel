@@ -27,7 +27,7 @@ pub type TxHash = [u8; 32];
 ///
 /// # Example
 /// ```
-/// let digest = bgd_crypto::hash(b"BITGOLD genesis");
+/// let digest = bgd_crypto::hash(b"ADEL genesis");
 /// assert_eq!(digest.len(), 32);
 /// ```
 #[inline]

@@ -1,11 +1,11 @@
-//! BITGOLD node binary entry point.
+//! Adel node binary entry point.
 //!
 //! ```
-//! btg start          Start the full node (reads node.toml if present)
-//! btg status         Print chain stats from a running node's RPC
-//! btg stop           Signal a running node to shut down gracefully
-//! btg wallet <cmd>   Wallet operations (new, list, balance, send)
-//! btg genesis        Print hardcoded genesis block info
+//! adl start          Start the full node (reads node.toml if present)
+//! adl status         Print chain stats from a running node's RPC
+//! adl stop           Signal a running node to shut down gracefully
+//! adl wallet <cmd>   Wallet operations (new, list, balance, send)
+//! adl genesis        Print hardcoded genesis block info
 //! ```
 
 mod config;
@@ -23,16 +23,16 @@ use tracing_subscriber::{fmt, EnvFilter};
 
 #[derive(Parser)]
 #[command(
-    name    = "btg",
+    name    = "adl",
     version = env!("CARGO_PKG_VERSION"),
-    about   = "BITGOLD — Post-Quantum Sound Money",
+    about   = "Adel — Post-Quantum Sound Money",
 )]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
 
     /// Path to TOML configuration file (default: <db-path>/../node.toml)
-    #[arg(long, global = true, env = "BTG_CONFIG")]
+    #[arg(long, global = true, env = "ADL_CONFIG")]
     config: Option<PathBuf>,
 
     /// Log level override (trace/debug/info/warn/error)
@@ -146,21 +146,21 @@ enum WalletCommands {
     List,
     /// Query confirmed balance for an address (hex address hash)
     Balance {
-        /// 20-byte address hash as 40 hex chars, OR base58check BITGOLD address
+        /// 20-byte address hash as 40 hex chars, OR base58check Adel address
         address: String,
         /// JSON-RPC address of the running node
         #[arg(long, default_value = "http://127.0.0.1:8332")]
         rpc_url: String,
     },
-    /// Send BTG to a recipient address
+    /// Send ADL to a recipient address
     Send {
         /// Recipient 20-byte address hash (40 hex chars)
         #[arg(long)]
         to: String,
-        /// Amount in BTG (e.g. 1.5)
+        /// Amount in ADL (e.g. 1.5)
         #[arg(long)]
         amount: f64,
-        /// Fixed fee in BTG (default 0.0001)
+        /// Fixed fee in ADL (default 0.0001)
         #[arg(long, default_value = "0.0001")]
         fee: f64,
         /// Label of the sending key stored in this wallet
@@ -311,7 +311,7 @@ async fn run_status(rpc_url: &str) -> anyhow::Result<()> {
     let info: ChainInfo      = rpc_call(rpc_url, "getchaininfo",  serde_json::json!([])).await?;
     let mp:   MempoolInfoRpc = rpc_call(rpc_url, "getmempoolinfo", serde_json::json!([])).await?;
 
-    println!("=== BITGOLD Node Status ===");
+    println!("=== Adel Node Status ===");
     println!("  Height:    {}", info.blocks);
     println!("  Best hash: {}", info.best_block_hash);
     println!("  Phase:     {}", info.phase);
@@ -351,7 +351,7 @@ fn load_config(
 
 // ── Wallet command handler ────────────────────────────────────────────────────
 
-const SATS_PER_BTG: f64 = 100_000_000.0;
+const SATS_PER_ADL: f64 = 100_000_000.0;
 
 async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::Result<()> {
     use bgd_crypto::DilithiumPublicKey;
@@ -473,11 +473,11 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
                 "getaddressbalance",
                 serde_json::json!([addr_hex]),
             ).await?;
-            let bgd = info.confirmed   as f64 / SATS_PER_BTG;
-            let unc = info.unconfirmed as f64 / SATS_PER_BTG;
+            let adl = info.confirmed   as f64 / SATS_PER_ADL;
+            let unc = info.unconfirmed as f64 / SATS_PER_ADL;
             println!("Address:     {}", info.address);
-            println!("Confirmed:   {bgd:.8} BTG");
-            println!("Unconfirmed: {unc:.8} BTG");
+            println!("Confirmed:   {adl:.8} ADL");
+            println!("Unconfirmed: {unc:.8} ADL");
         }
 
         // ── wallet send ───────────────────────────────────────────────────────
@@ -497,8 +497,8 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
             let mut to_bytes = [0u8; 20];
             to_bytes.copy_from_slice(&hex::decode(&to_hex)?);
 
-            let amount_sats = (amount * SATS_PER_BTG) as u64;
-            let fee_sats    = (fee    * SATS_PER_BTG) as u64;
+            let amount_sats = (amount * SATS_PER_ADL) as u64;
+            let fee_sats    = (fee    * SATS_PER_ADL) as u64;
 
             let utxo_entries: Vec<AddressUtxoEntry> = rpc_call(
                 &rpc_url,
@@ -535,8 +535,8 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
 
             println!("Transaction submitted!");
             println!("  txid:   {txid_hex}");
-            println!("  amount: {amount:.8} BTG");
-            println!("  fee:    {fee:.8} BTG");
+            println!("  amount: {amount:.8} ADL");
+            println!("  fee:    {fee:.8} ADL");
         }
 
         // ── wallet history ────────────────────────────────────────────────────
@@ -551,12 +551,12 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
             if history.is_empty() {
                 println!("No transactions found in the last {limit} blocks.");
             } else {
-                println!("{:>8}  {:>12}  {}", "Height", "Amount (BTG)", "Txid");
+                println!("{:>8}  {:>12}  {}", "Height", "Amount (ADL)", "Txid");
                 println!("{}", "-".repeat(76));
                 for entry in &history {
-                    let bgd  = entry.amount_delta as f64 / SATS_PER_BTG;
-                    let sign = if bgd >= 0.0 { "+" } else { "" };
-                    println!("{:>8}  {sign}{bgd:>11.8}  {}", entry.block_height, entry.txid);
+                    let adl  = entry.amount_delta as f64 / SATS_PER_ADL;
+                    let sign = if adl >= 0.0 { "+" } else { "" };
+                    println!("{:>8}  {sign}{adl:>11.8}  {}", entry.block_height, entry.txid);
                 }
             }
         }
@@ -573,7 +573,7 @@ fn resolve_address_hex(addr: &str) -> anyhow::Result<String> {
         Ok(a) => Ok(hex::encode(&a.0[..20])),
         Err(_) => anyhow::bail!(
             "invalid address '{addr}': expected 40-char hex (pubkey hash) \
-             or base58check BITGOLD address"
+             or base58check Adel address"
         ),
     }
 }

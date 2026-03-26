@@ -131,7 +131,7 @@ pub struct CoinbaseData {
 }
 
 // ── Transaction ───────────────────────────────────────────────────────────────
-/// A fully-formed BITGOLD transaction.
+/// A fully-formed Adel transaction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transaction {
     /// Protocol version byte.
@@ -187,7 +187,7 @@ impl Transaction {
             signatures: Vec::new(),
             coinbase_data: Some(CoinbaseData {
                 height,
-                message: b"BITGOLD".to_vec(),
+                message: b"ADEL".to_vec(),
             }),
         }
     }

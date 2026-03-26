@@ -4,7 +4,7 @@ version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
 license.workspace    = true
-description = "BITGOLD core types: Block, Transaction, UTXO, Difficulty"
+description = "Adel core types: Block, Transaction, UTXO, Difficulty"
 
 [dependencies]
 # 256-bit integers for difficulty target

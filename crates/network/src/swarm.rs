@@ -24,7 +24,7 @@ use tracing::{debug, info, warn};
 use bgd_core::{Block, Transaction};
 
 use crate::{
-    behaviour::{BitgoldBehaviour, BitgoldBehaviourEvent, BincodeSyncCodec, SyncRequest, SyncResponse},
+    behaviour::{AdelBehaviour, AdelBehaviourEvent, BincodeSyncCodec, SyncRequest, SyncResponse},
     config::NetworkConfig,
     events::{BlockRequestId, NetworkCommand, NetworkEvent},
     peer::{PeerDirection, PeerInfo, PeerManager},
@@ -187,7 +187,7 @@ pub enum NetworkError {
 fn build_swarm(
     keypair: libp2p::identity::Keypair,
     config: &NetworkConfig,
-) -> Result<Swarm<BitgoldBehaviour>, Box<dyn std::error::Error>> {
+) -> Result<Swarm<AdelBehaviour>, Box<dyn std::error::Error>> {
     let local_peer_id = PeerId::from(keypair.public());
 
     // Gossipsub
@@ -234,7 +234,7 @@ fn build_swarm(
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)?
         .with_behaviour(|_| {
-            Ok(BitgoldBehaviour { gossipsub, kademlia, identify, ping, request_response })
+            Ok(AdelBehaviour { gossipsub, kademlia, identify, ping, request_response })
         })?
         .with_swarm_config(|c: libp2p::swarm::Config| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
@@ -245,7 +245,7 @@ fn build_swarm(
 // ── Swarm task ────────────────────────────────────────────────────────────────
 
 async fn swarm_task(
-    mut swarm: Swarm<BitgoldBehaviour>,
+    mut swarm: Swarm<AdelBehaviour>,
     config: NetworkConfig,
     mut cmd_rx: mpsc::Receiver<NetworkCommand>,
     event_tx: mpsc::Sender<NetworkEvent>,
@@ -319,8 +319,8 @@ async fn swarm_task(
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_swarm_event(
-    event: SwarmEvent<BitgoldBehaviourEvent>,
-    swarm: &mut Swarm<BitgoldBehaviour>,
+    event: SwarmEvent<AdelBehaviourEvent>,
+    swarm: &mut Swarm<AdelBehaviour>,
     peer_manager: &PeerManager,
     event_tx: &mpsc::Sender<NetworkEvent>,
     ibd: &mut Option<IbdState>,
@@ -368,8 +368,8 @@ async fn handle_swarm_event(
 }
 
 async fn handle_behaviour_event(
-    event: BitgoldBehaviourEvent,
-    swarm: &mut Swarm<BitgoldBehaviour>,
+    event: AdelBehaviourEvent,
+    swarm: &mut Swarm<AdelBehaviour>,
     peer_manager: &PeerManager,
     event_tx: &mpsc::Sender<NetworkEvent>,
     ibd: &mut Option<IbdState>,
@@ -382,7 +382,7 @@ async fn handle_behaviour_event(
 ) {
     match event {
         // ── Gossipsub ────────────────────────────────────────────────────────
-        BitgoldBehaviourEvent::Gossipsub(gossipsub::Event::Message { propagation_source, message, .. }) => {
+        AdelBehaviourEvent::Gossipsub(gossipsub::Event::Message { propagation_source, message, .. }) => {
             let topic = &message.topic;
             if topic == block_topic {
                 match bincode::deserialize::<Block>(&message.data) {
@@ -437,17 +437,17 @@ async fn handle_behaviour_event(
         }
 
         // ── Kademlia ─────────────────────────────────────────────────────────
-        BitgoldBehaviourEvent::Kademlia(kad::Event::OutboundQueryProgressed {
+        AdelBehaviourEvent::Kademlia(kad::Event::OutboundQueryProgressed {
             result: kad::QueryResult::Bootstrap(Ok(_)), ..
         }) => {
             debug!("kademlia bootstrap succeeded");
         }
-        BitgoldBehaviourEvent::Kademlia(kad::Event::RoutingUpdated { peer, .. }) => {
+        AdelBehaviourEvent::Kademlia(kad::Event::RoutingUpdated { peer, .. }) => {
             debug!(peer = %peer, "routing table updated");
         }
 
         // ── Identify ──────────────────────────────────────────────────────────
-        BitgoldBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. }) => {
+        AdelBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. }) => {
             // Add the peer's listen addresses to our routing table
             for addr in info.listen_addrs {
                 swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
@@ -455,17 +455,17 @@ async fn handle_behaviour_event(
         }
 
         // ── Ping ─────────────────────────────────────────────────────────────
-        BitgoldBehaviourEvent::Ping(ping::Event { peer, result: Ok(duration), .. }) => {
+        AdelBehaviourEvent::Ping(ping::Event { peer, result: Ok(duration), .. }) => {
             let latency_ms = duration.as_millis() as u64;
             debug!(peer = %peer, latency_ms, "ping");
             let _ = event_tx.send(NetworkEvent::Latency { peer_id: peer, latency_ms }).await;
         }
-        BitgoldBehaviourEvent::Ping(ping::Event { peer, result: Err(failure), .. }) => {
+        AdelBehaviourEvent::Ping(ping::Event { peer, result: Err(failure), .. }) => {
             warn!(peer = %peer, err = %failure, "ping failure");
         }
 
         // ── Request-Response ──────────────────────────────────────────────────
-        BitgoldBehaviourEvent::RequestResponse(request_response::Event::Message { peer, message, .. }) => {
+        AdelBehaviourEvent::RequestResponse(request_response::Event::Message { peer, message, .. }) => {
             match message {
                 // A remote peer is requesting blocks/status from us
                 request_response::Message::Request { request_id, request, channel } => {
@@ -579,7 +579,7 @@ async fn handle_behaviour_event(
                 }
             }
         }
-        BitgoldBehaviourEvent::RequestResponse(request_response::Event::OutboundFailure { peer, error, .. }) => {
+        AdelBehaviourEvent::RequestResponse(request_response::Event::OutboundFailure { peer, error, .. }) => {
             warn!(peer = %peer, err = %error, "outbound request failed");
             // If IBD peer failed, clear IBD state to allow retry with another peer
             if ibd.as_ref().map(|s| s.sync_peer == peer).unwrap_or(false) {
@@ -595,7 +595,7 @@ async fn handle_behaviour_event(
 
 async fn handle_command(
     cmd: NetworkCommand,
-    swarm: &mut Swarm<BitgoldBehaviour>,
+    swarm: &mut Swarm<AdelBehaviour>,
     peer_manager: &PeerManager,
     ibd: &mut Option<IbdState>,
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,

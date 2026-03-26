@@ -17,14 +17,14 @@
 ///
 /// # Parameters
 /// - `context`      — a unique string describing the purpose of this key,
-///                    e.g. `"BITGOLD wallet keypair derivation v1 2026"`.
+///                    e.g. `"ADEL wallet keypair derivation v1 2026"`.
 ///                    Must be hardcoded (never user-controlled).
 /// - `key_material` — the input entropy (seed phrase, shared secret, etc.).
 ///
 /// # Example
 /// ```rust,ignore
-/// let wallet_key = derive_key("BITGOLD wallet keypair derivation v1", seed);
-/// let signing_key = derive_key("BITGOLD transaction signing v1", &wallet_key);
+/// let wallet_key = derive_key("ADEL wallet keypair derivation v1", seed);
+/// let signing_key = derive_key("ADEL transaction signing v1", &wallet_key);
 /// ```
 #[must_use]
 pub fn derive_key(context: &str, key_material: &[u8]) -> [u8; 32] {
@@ -37,7 +37,7 @@ pub fn derive_key(context: &str, key_material: &[u8]) -> [u8; 32] {
 ///
 /// # Example
 /// ```rust,ignore
-/// let root = derive_key("BITGOLD node master key v1", seed);
+/// let root = derive_key("ADEL node master key v1", seed);
 /// let enc_key = derive_subkey(&root, b"p2p encryption");
 /// let mac_key = derive_subkey(&root, b"p2p mac");
 /// ```
@@ -72,7 +72,7 @@ pub fn blake3_xof(input: &[u8], output_len: usize) -> Vec<u8> {
 ///
 /// # Example
 /// ```rust,ignore
-/// let [enc, mac, iv] = multi_derive("BITGOLD session keys v1", &shared_secret, 3)[..] ...
+/// let [enc, mac, iv] = multi_derive("ADEL session keys v1", &shared_secret, 3)[..] ...
 /// ```
 #[must_use]
 pub fn multi_derive(context_prefix: &str, key_material: &[u8], count: usize) -> Vec<[u8; 32]> {
@@ -119,8 +119,8 @@ mod tests {
 
     #[test]
     fn derive_key_is_deterministic() {
-        let k1 = derive_key("BITGOLD wallet key v1", b"seed material");
-        let k2 = derive_key("BITGOLD wallet key v1", b"seed material");
+        let k1 = derive_key("ADEL wallet key v1", b"seed material");
+        let k2 = derive_key("ADEL wallet key v1", b"seed material");
         assert_eq!(k1, k2);
     }
 

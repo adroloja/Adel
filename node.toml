@@ -1,6 +1,6 @@
-# BITGOLD node configuration
+# Adel node configuration
 # Copy this file to your data directory and edit as needed.
-# Launch with: bgd start --config node.toml
+# Launch with: adl start --config node.toml
 
 # ── Network ───────────────────────────────────────────────────────────────────
 
@@ -52,5 +52,5 @@ auth_token = ""
 
 [consensus]
 # Minimum stake (satoshis) required to register as a validator.
-# Default: 1,000 BGD = 100,000,000,000 satoshis.
+# Default: 1,000 ADL = 100,000,000,000 satoshis.
 min_validator_stake = 100000000000

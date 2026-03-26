@@ -707,7 +707,7 @@ async fn openapi_handler() -> impl IntoResponse {
     let spec = json!({
         "openapi": "3.0.3",
         "info": {
-            "title": "BITGOLD JSON-RPC API",
+            "title": "Adel JSON-RPC API",
             "version": "0.1.0",
             "description": "Post-quantum sound money node API. All methods are called via POST / with a JSON-RPC 2.0 body."
         },
@@ -797,7 +797,7 @@ async fn swagger_ui_handler() -> impl IntoResponse {
     Html(r#"<!DOCTYPE html>
 <html>
 <head>
-  <title>BITGOLD JSON-RPC API</title>
+  <title>Adel JSON-RPC API</title>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" type="text/css" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">

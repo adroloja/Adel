@@ -1,4 +1,4 @@
-//! BITGOLD CLI blockchain explorer
+//! Adel CLI blockchain explorer
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -12,9 +12,9 @@ use bgd_rpc::types::{
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-explorer", about = "BITGOLD CLI blockchain explorer")]
+#[command(name = "bgd-explorer", about = "Adel CLI blockchain explorer")]
 struct Cli {
-    /// JSON-RPC URL of the BITGOLD node
+    /// JSON-RPC URL of the Adel node
     #[arg(long, global = true, default_value = "http://127.0.0.1:8332")]
     rpc_url: String,
 
@@ -78,16 +78,16 @@ fn fmt_timestamp(ts: u64) -> String {
         .unwrap_or_else(|| ts.to_string())
 }
 
-fn fmt_bgd(sats: u64) -> String {
+fn fmt_adl(sats: u64) -> String {
     let whole = sats / 100_000_000;
     let frac = sats % 100_000_000;
     format!("{whole}.{frac:08}")
 }
 
-fn fmt_bgd_signed(sats: i64) -> String {
+fn fmt_adl_signed(sats: i64) -> String {
     let sign = if sats >= 0 { "+" } else { "-" };
     let abs = sats.unsigned_abs();
-    format!("{sign}{}", fmt_bgd(abs))
+    format!("{sign}{}", fmt_adl(abs))
 }
 
 fn truncate_hex(s: &str, chars: usize) -> String {
@@ -160,8 +160,8 @@ async fn cmd_tx(rpc_url: &str, txhash: &str) -> Result<()> {
     println!("  {:<20} {}", "Version:", tx.version);
     println!("  {:<20} {}", "Inputs:", tx.inputs.len());
     println!("  {:<20} {}", "Outputs:", tx.outputs.len());
-    println!("  {:<20} {} BGD", "Fee:", fmt_bgd(tx.fee));
-    println!("  {:<20} {} BGD", "Fee burned:", fmt_bgd(tx.fee_burned()));
+    println!("  {:<20} {} ADL", "Fee:", fmt_adl(tx.fee));
+    println!("  {:<20} {} ADL", "Fee burned:", fmt_adl(tx.fee_burned()));
     println!("  {:<20} {:.3} KB", "Size:", size_bytes as f64 / 1024.0);
 
     // Inputs table
@@ -182,7 +182,7 @@ async fn cmd_tx(rpc_url: &str, txhash: &str) -> Result<()> {
     // Outputs table
     println!();
     println!("  Outputs:");
-    println!("  {:<4} {:<42} {}", "#", "RECIPIENT", "AMOUNT (BGD)");
+    println!("  {:<4} {:<42} {}", "#", "RECIPIENT", "AMOUNT (ADL)");
     print_separator(60);
     for (i, out) in tx.outputs.iter().enumerate() {
         let recipient_hex = hex::encode(out.recipient_hash);
@@ -190,7 +190,7 @@ async fn cmd_tx(rpc_url: &str, txhash: &str) -> Result<()> {
             "  {:<4} {:<42} {}",
             i,
             recipient_hex,
-            fmt_bgd(out.amount),
+            fmt_adl(out.amount),
         );
     }
 
@@ -209,8 +209,8 @@ async fn cmd_address(rpc_url: &str, addr: &str) -> Result<()> {
 
     println!("=== Address {} ===", addr);
     print_separator(60);
-    println!("  {:<26} {} BGD", "Confirmed balance:", fmt_bgd(balance.confirmed));
-    println!("  {:<26} {} BGD", "Unconfirmed balance:", fmt_bgd(balance.unconfirmed));
+    println!("  {:<26} {} ADL", "Confirmed balance:", fmt_adl(balance.confirmed));
+    println!("  {:<26} {} ADL", "Unconfirmed balance:", fmt_adl(balance.unconfirmed));
 
     if history.is_empty() {
         println!();
@@ -220,7 +220,7 @@ async fn cmd_address(rpc_url: &str, addr: &str) -> Result<()> {
 
     println!();
     println!("  Transaction History (last {}):", history.len());
-    println!("  {:<8} {:<20} {}", "HEIGHT", "TXID", "AMOUNT DELTA (BGD)");
+    println!("  {:<8} {:<20} {}", "HEIGHT", "TXID", "AMOUNT DELTA (ADL)");
     print_separator(60);
     for entry in &history {
         let txid_str = entry.txid.to_string();
@@ -228,7 +228,7 @@ async fn cmd_address(rpc_url: &str, addr: &str) -> Result<()> {
             "  {:<8} {:<20} {}",
             entry.block_height,
             truncate_hex(&txid_str, 18),
-            fmt_bgd_signed(entry.amount_delta),
+            fmt_adl_signed(entry.amount_delta),
         );
     }
 

@@ -22,7 +22,7 @@
 //! auth_token  = ""
 //!
 //! [consensus]
-//! min_validator_stake = 100000000000  # 1 000 BTG in satoshis
+//! min_validator_stake = 100000000000  # 1 000 ADL in satoshis
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -159,8 +159,8 @@ impl NodeConfig {
     /// Parse the coinbase address into a 20-byte hash, or return all-zero burn address.
     ///
     /// Accepts two formats:
-    /// - Bech32m (`btg1…`): produced by `bgd_core::address::Address::to_bech32()`
-    /// - Base58check (`3…`): produced by `btg wallet new` / `bgd_crypto::Address`
+    /// - Bech32m (`adl1…`): produced by `bgd_core::address::Address::to_bech32()`
+    /// - Base58check (`3…`): produced by `adl wallet new` / `bgd_crypto::Address`
     pub fn coinbase_hash(&self) -> [u8; 20] {
         use bgd_core::address::Address;
         if self.mining.coinbase_address.is_empty() {

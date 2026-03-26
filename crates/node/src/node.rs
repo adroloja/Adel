@@ -166,7 +166,7 @@ impl Node {
             parent.join(".stop_node")
         };
 
-        info!("BITGOLD node running. Press Ctrl-C to stop.");
+        info!("Adel node running. Press Ctrl-C to stop.");
 
         // ── 11. Main event loop ───────────────────────────────────────────────
         loop {
@@ -254,6 +254,23 @@ async fn handle_network_event(
         NetworkEvent::BlockGossip { from, block } => {
             let height = block.height();
             let hash   = block.hash();
+            let current_height = store.get_chain_height();
+
+            // Only accept the block that extends our current tip.
+            // Reject anything behind or more than one step ahead — those are
+            // either stale rebroadcasts or an attempt to replace our chain.
+            if height != current_height + 1 {
+                debug!(from = %from, height, current = current_height, "ignoring out-of-order gossip block");
+                return;
+            }
+
+            // Verify the block connects to our best hash (prev_hash linkage).
+            if let Ok(Some(best)) = store.best_hash() {
+                if block.header.prev_hash != best.0 {
+                    warn!(from = %from, height, "gossip block prev_hash mismatch — ignoring");
+                    return;
+                }
+            }
 
             // Quick structural PoW check (BLAKE3, no RandomX).
             if let Err(e) = verify_pow(&block.header) {

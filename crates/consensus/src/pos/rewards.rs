@@ -72,7 +72,7 @@ pub fn distribute_rewards(
 
     for v in &active {
         // Use u128 intermediate to prevent overflow when validator_pool * stake
-        // exceeds u64::MAX (possible with large stakes near the 21M BTG cap).
+        // exceeds u64::MAX (possible with large stakes near the 21M ADL cap).
         // `saturating_mul` would silently cap at u64::MAX and lose proportionality.
         let share = ((validator_pool as u128)
             .saturating_mul(v.stake as u128)

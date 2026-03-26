@@ -4,10 +4,10 @@ version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
 license.workspace    = true
-description = "BITGOLD full node binary"
+description = "Adel full node binary"
 
 [[bin]]
-name = "btg"
+name = "adl"
 path = "src/main.rs"
 
 [dependencies]

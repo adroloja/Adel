@@ -19,9 +19,9 @@ members = [
 [workspace.package]
 version      = "0.1.0"
 edition      = "2021"
-authors      = ["BITGOLD Developers <dev@bitgold.network>"]
+authors      = ["Adel Developers <dev@adel.network>"]
 license      = "MIT OR Apache-2.0"
-repository   = "https://github.com/bitgold/bitgold"
+repository   = "https://github.com/adel/adel"
 rust-version = "1.82"
 
 # ── Shared dependency versions ──────────────────────────────────────────────

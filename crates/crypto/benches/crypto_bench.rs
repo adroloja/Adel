@@ -51,7 +51,7 @@ fn bench_blake3_kdf(c: &mut Criterion) {
     let mut group = c.benchmark_group("blake3/kdf");
 
     let seed = [0xBEu8; 64];
-    let root = derive_key("BITGOLD benchmark root v1", &seed);
+    let root = derive_key("ADEL benchmark root v1", &seed);
 
     group.bench_function("derive_key", |b| {
         b.iter(|| derive_key(black_box("context"), black_box(&seed)));

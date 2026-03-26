@@ -1,5 +1,5 @@
-//! BITGOLD Testnet Faucet
-//! Drips a configurable amount of BGD to any address, rate-limited per IP.
+//! Adel Testnet Faucet
+//! Drips a configurable amount of ADL to any address, rate-limited per IP.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -25,9 +25,9 @@ use bgd_core::Hash256;
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-faucet", about = "BITGOLD testnet faucet")]
+#[command(name = "bgd-faucet", about = "Adel testnet faucet")]
 struct Cli {
-    /// JSON-RPC URL of the BITGOLD node
+    /// JSON-RPC URL of the Adel node
     #[arg(long, default_value = "http://127.0.0.1:8001")]
     rpc_url: String,
 
@@ -39,7 +39,7 @@ struct Cli {
     #[arg(long, default_value = "./faucet_keypair.json")]
     keypair_file: PathBuf,
 
-    /// Amount of BGD to drip per request
+    /// Amount of ADL to drip per request
     #[arg(long, default_value_t = 10)]
     drip_amount: u64,
 
@@ -103,14 +103,14 @@ struct FaucetRequest {
 #[derive(Debug, Serialize)]
 struct FaucetResponse {
     txid: String,
-    amount_bgd: u64,
+    amount_adl: u64,
 }
 
 #[derive(Debug, Serialize)]
 struct StatusResponse {
     status: &'static str,
     address: String,
-    drip_amount_bgd: u64,
+    drip_amount_adl: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,7 +134,7 @@ async fn handle_root(State(state): State<Arc<FaucetState>>) -> impl IntoResponse
     AxumJson(StatusResponse {
         status: "ok",
         address: address_hex,
-        drip_amount_bgd: state.drip_sats / 100_000_000,
+        drip_amount_adl: state.drip_sats / 100_000_000,
     })
 }
 
@@ -282,7 +282,7 @@ async fn handle_faucet(
     state.rate_limiter.insert(ip, now);
 
     info!(
-        "Dripped {} BGD to {} (txid: {txid})",
+        "Dripped {} ADL to {} (txid: {txid})",
         state.drip_sats / 100_000_000,
         req.address,
     );
@@ -297,7 +297,7 @@ async fn handle_faucet(
         axum::http::StatusCode::OK,
         AxumJson(serde_json::json!({
             "txid": txid_str,
-            "amount_bgd": state.drip_sats / 100_000_000,
+            "amount_adl": state.drip_sats / 100_000_000,
         })),
     )
 }
@@ -346,7 +346,7 @@ async fn main() -> anyhow::Result<()> {
     let faucet_addr_hex = hex::encode(faucet_address);
     info!("Faucet address: {faucet_addr_hex}");
 
-    let drip_sats = cli.drip_amount * 100_000_000; // BGD → satoshis
+    let drip_sats = cli.drip_amount * 100_000_000; // ADL → satoshis
 
     let state = Arc::new(FaucetState {
         pk,
@@ -369,9 +369,9 @@ async fn main() -> anyhow::Result<()> {
         .into_make_service_with_connect_info::<SocketAddr>();
 
     let bind_addr: SocketAddr = format!("0.0.0.0:{}", cli.port).parse()?;
-    info!("BGD Faucet listening on http://{bind_addr}");
+    info!("Adel Faucet listening on http://{bind_addr}");
     info!("  RPC URL:       {}", cli.rpc_url);
-    info!("  Drip amount:   {} BGD ({drip_sats} sats)", cli.drip_amount);
+    info!("  Drip amount:   {} ADL ({drip_sats} sats)", cli.drip_amount);
     info!("  Rate limit:    {}h per IP", cli.rate_limit_hours);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;

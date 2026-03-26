@@ -16,7 +16,7 @@ pub const GENESIS_TIMESTAMP_MS: u64 = 1_742_169_600_000;
 
 /// Coinbase message embedded in the genesis transaction.
 pub const GENESIS_MESSAGE: &[u8] =
-    b"BITGOLD Genesis Block - Post-Quantum Sound Money";
+    b"Adel Genesis Block - Post-Quantum Sound Money";
 
 /// Build the genesis block for mainnet (or testnet when `testnet = true`).
 ///
@@ -66,7 +66,7 @@ pub fn print_genesis_info(block: &Block) {
     let hash = block.hash();
     let cb = block.coinbase().unwrap();
     let reward_sat = cb.outputs.iter().map(|o| o.amount).sum::<u64>();
-    let reward_bgd = reward_sat as f64 / 1e8;
+    let reward_adl = reward_sat as f64 / 1e8;
     let msg = block
         .transactions[0]
         .coinbase_data
@@ -78,7 +78,7 @@ pub fn print_genesis_info(block: &Block) {
     println!("  Hash:      {}", hex::encode(hash));
     println!("  Timestamp: {}", block.header.timestamp);
     println!("  Height:    {}", block.header.height);
-    println!("  Reward:    {:.8} BTG", reward_bgd);
+    println!("  Reward:    {:.8} ADL", reward_adl);
     println!("  Message:   {}", msg);
     println!("  Txs:       {}", block.transactions.len());
 }

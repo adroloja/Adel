@@ -127,6 +127,7 @@ impl ChainDB {
         let hash   = block.hash();
 
         // Read metadata that must be updated but cannot be read inside a batch.
+        let current_height = self.get_chain_height();
         let prev_supply = self.get_total_supply_mined();
         let coinbase_reward: u64 = block
             .coinbase()
@@ -177,9 +178,13 @@ impl ChainDB {
             }
         }
 
-        // Metadata
-        batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(height));
-        batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH,    &hash);
+        // Metadata — only advance the chain tip forward, never roll it back.
+        // This prevents a peer broadcasting a lower-height block from resetting
+        // META_KEY_CHAIN_HEIGHT and making the node appear to lose its history.
+        if height >= current_height {
+            batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(height));
+            batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH,    &hash);
+        }
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, new_supply.to_le_bytes());
 
         self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;

@@ -42,12 +42,12 @@ fn verify_sig(pubkey: &[u8], message: &[u8], sig_bytes: &[u8]) -> bool {
 }
 
 /// Construct the canonical bytes for a double-sign evidence message.
-/// Format: `"BITGOLD_DOUBLE_SIGN" || height_le8 || block_hash_32`
-fn double_sign_signing_bytes(block_hash: &Hash256, height: u64) -> [u8; 59] {
-    let mut out = [0u8; 59];
-    out[..19].copy_from_slice(b"BITGOLD_DOUBLE_SIGN");
-    out[19..27].copy_from_slice(&height.to_le_bytes());
-    out[27..59].copy_from_slice(&block_hash.0);
+/// Format: `"ADEL_DOUBLE_SIGN" || height_le8 || block_hash_32`
+fn double_sign_signing_bytes(block_hash: &Hash256, height: u64) -> [u8; 56] {
+    let mut out = [0u8; 56];
+    out[..16].copy_from_slice(b"ADEL_DOUBLE_SIGN");
+    out[16..24].copy_from_slice(&height.to_le_bytes());
+    out[24..56].copy_from_slice(&block_hash.0);
     out
 }
 
@@ -271,7 +271,7 @@ mod tests {
     use super::*;
     use crate::pos::staking::{Validator, ValidatorSet, ValidatorStatus};
 
-    const STAKE: u64 = 100_000_000_000; // 1,000 BTG (= MIN_STAKE)
+    const STAKE: u64 = 100_000_000_000; // 1,000 ADL (= MIN_STAKE)
 
     /// Create a validator backed by a real Dilithium3 keypair.
     /// Returns (ValidatorSet, pubkey_hash, keypair).

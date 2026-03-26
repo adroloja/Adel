@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Testnet faucet — drips 10 BGD per address per hour"
+description = "Testnet faucet — drips 10 ADL per address per hour"
 
 [[bin]]
 name = "bgd-faucet"

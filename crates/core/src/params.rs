@@ -4,13 +4,13 @@ use primitive_types::U256;
 
 // ── Supply & emission ────────────────────────────────────────────────────────
 
-/// Hard cap: 21,000,000 BTG expressed in satoshis (1 BTG = 10^8 sat).
+/// Hard cap: 21,000,000 ADL expressed in satoshis (1 ADL = 10^8 sat).
 pub const MAX_SUPPLY: u64 = 2_100_000_000_000_000;
 
 /// Alias for `MAX_SUPPLY` (backward-compat name).
 pub const SUPPLY_CAP: u64 = MAX_SUPPLY;
 
-/// Genesis block reward: 50.00000000 BTG in satoshis.
+/// Genesis block reward: 50.00000000 ADL in satoshis.
 pub const INITIAL_BLOCK_REWARD: u64 = 5_000_000_000;
 
 /// Block reward halves every N blocks.
@@ -22,7 +22,7 @@ pub const HALVING_INTERVAL: u64 = 210_000;
 /// Coinbase outputs are spendable only after this many confirmations.
 pub const COINBASE_MATURITY: u64 = 20;
 
-/// Minimum fee per transaction in satoshis (1 satoshi = 0.00000001 BTG).
+/// Minimum fee per transaction in satoshis (1 satoshi = 0.00000001 ADL).
 pub const MIN_TX_FEE: u64 = 1; // absolute minimum
 
 /// Percentage of the fee permanently burned (sent to address zero).
@@ -66,7 +66,7 @@ pub const BFT_QUORUM_DENOMINATOR: u64 = 3;
 
 // ── PoS parameters ───────────────────────────────────────────────────────────
 
-/// Minimum stake to become a validator: 1,000 BTG in satoshis.
+/// Minimum stake to become a validator: 1,000 ADL in satoshis.
 pub const MIN_STAKE: u64 = 100_000_000_000;
 
 /// Maximum number of active validators.
@@ -106,10 +106,10 @@ pub const HASH_SIZE: usize = 32;
 
 // ── Address encoding ─────────────────────────────────────────────────────────
 
-/// Mainnet address version byte (Bech32m HRP "btg").
+/// Mainnet address version byte (Bech32m HRP "adl").
 pub const ADDR_VERSION_MAINNET: u8 = 0x00;
 
-/// Testnet address version byte (Bech32m HRP "tbtg").
+/// Testnet address version byte (Bech32m HRP "tadl").
 pub const ADDR_VERSION_TESTNET: u8 = 0x6F;
 
 /// Address checksum size in bytes (first 4 bytes of double-BLAKE3).
@@ -124,14 +124,14 @@ pub const DEFAULT_RPC_PORT: u16 = 8_332;
 pub const MAX_OUTBOUND_PEERS: usize = 128;
 pub const MAX_INBOUND_PEERS: usize = 64;
 
-pub const CHAIN_ID_MAINNET: u32 = 0x0042_5447; // "BTG\0"
-pub const CHAIN_ID_TESTNET: u32 = 0x0054_4247; // "TBG\0"
+pub const CHAIN_ID_MAINNET: u32 = 0x0041_444C; // "ADL\0"
+pub const CHAIN_ID_TESTNET: u32 = 0x0054_414C; // "TAL\0"
 
 pub const NETWORK_MAGIC_MAINNET: [u8; 4] = [0xB1, 0x7C, 0x01, 0xD0];
 pub const NETWORK_MAGIC_TESTNET: [u8; 4] = [0x54, 0xE5, 0x7C, 0xAB];
 
-pub const ADDR_HRP_MAINNET: &str = "btg";
-pub const ADDR_HRP_TESTNET: &str = "tbtg";
+pub const ADDR_HRP_MAINNET: &str = "adl";
+pub const ADDR_HRP_TESTNET: &str = "tadl";
 
 // ── Computed helpers ─────────────────────────────────────────────────────────
 

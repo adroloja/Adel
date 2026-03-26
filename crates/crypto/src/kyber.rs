@@ -1,7 +1,7 @@
 //! ML-KEM-768 (Kyber) key encapsulation mechanism.
 //!
 //! Implements **FIPS 203 (ML-KEM-768)**, NIST security level 3.
-//! Used to establish shared secrets between BITGOLD nodes during the P2P
+//! Used to establish shared secrets between Adel nodes during the P2P
 //! handshake, protecting against "Harvest-Now-Decrypt-Later" attacks.
 //!
 //! ## Size reference
@@ -179,8 +179,8 @@ impl SharedSecret {
     /// Derive a named subkey from this shared secret using BLAKE3-KDF.
     ///
     /// Use different `context` strings for different key purposes:
-    /// - `"BITGOLD p2p session encryption v1"`
-    /// - `"BITGOLD p2p session mac v1"`
+    /// - `"ADEL p2p session encryption v1"`
+    /// - `"ADEL p2p session mac v1"`
     pub fn derive_key(&self, context: &str) -> [u8; 32] {
         blake3::derive_key(context, &self.0)
     }
@@ -381,11 +381,11 @@ mod tests {
         let (ct, ss_enc) = kem_encapsulate(&pk).unwrap();
         let ss_dec = kem_decapsulate(&ct, &sk).unwrap();
 
-        let enc_key = ss_enc.derive_key("BITGOLD p2p session encryption v1");
-        let dec_key = ss_dec.derive_key("BITGOLD p2p session encryption v1");
+        let enc_key = ss_enc.derive_key("ADEL p2p session encryption v1");
+        let dec_key = ss_dec.derive_key("ADEL p2p session encryption v1");
         assert_eq!(enc_key, dec_key, "both sides must derive the same session key");
 
-        let mac_key = ss_enc.derive_key("BITGOLD p2p session mac v1");
+        let mac_key = ss_enc.derive_key("ADEL p2p session mac v1");
         assert_ne!(enc_key, mac_key, "different contexts must produce different keys");
     }
 

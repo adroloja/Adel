@@ -28,7 +28,7 @@
 //! (kyber_ct, sess_key) = kem_encapsulate(kyber_pk) → (1088 B, 32 B)
 //!
 //! -- Final data key --
-//! data_key = BLAKE3-KDF("BITGOLD wallet data key v2", sess_key || argon_key)
+//! data_key = BLAKE3-KDF("ADEL wallet data key v2", sess_key || argon_key)
 //! data     = AES-256-GCM(data_key, JSON(keypairs))
 //! ```
 //!
@@ -190,7 +190,7 @@ impl Keystore {
         let mut data_ikm = [0u8; 64];
         data_ikm[..32].copy_from_slice(sess_key.as_bytes());
         data_ikm[32..].copy_from_slice(&argon_key);
-        let data_key = blake3::derive_key("BITGOLD wallet data key v2", &data_ikm);
+        let data_key = blake3::derive_key("ADEL wallet data key v2", &data_ikm);
 
         // 6. Serialise plaintext keypairs.
         let stored: Vec<StoredKey> = self
@@ -289,7 +289,7 @@ impl Keystore {
         let mut data_ikm = [0u8; 64];
         data_ikm[..32].copy_from_slice(sess_key.as_bytes());
         data_ikm[32..].copy_from_slice(&argon_key);
-        let data_key = blake3::derive_key("BITGOLD wallet data key v2", &data_ikm);
+        let data_key = blake3::derive_key("ADEL wallet data key v2", &data_ikm);
 
         // Decrypt key data.
         let data_nonce = hex_to_bytes(&file.data_nonce)?;
