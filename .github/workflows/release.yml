@@ -14,23 +14,23 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            artifact: btg-linux-x86_64
-            binary: target/release/btg
+            artifact: adl-linux-x86_64
+            binary: target/release/adl
             use_cross: false
 
           - os: windows-latest
-            artifact: btg-windows-x86_64.exe
-            binary: target/release/btg.exe
+            artifact: adl-windows-x86_64.exe
+            binary: target/release/adl.exe
             use_cross: false
 
           - os: macos-latest
-            artifact: btg-macos-x86_64
-            binary: target/release/btg
+            artifact: adl-macos-x86_64
+            binary: target/release/adl
             use_cross: false
 
           - os: ubuntu-22.04
-            artifact: btg-linux-aarch64
-            binary: target/aarch64-unknown-linux-gnu/release/btg
+            artifact: adl-linux-aarch64
+            binary: target/aarch64-unknown-linux-gnu/release/adl
             target: aarch64-unknown-linux-gnu
             use_cross: true
 
@@ -67,12 +67,12 @@ jobs:
 
       - name: Build (native)
         if: matrix.use_cross == false
-        run: cargo build --release --bin btg
+        run: cargo build --release --bin adl
         shell: bash
 
       - name: Build (cross — ARM64)
         if: matrix.use_cross == true
-        run: cross build --release --bin btg --target aarch64-unknown-linux-gnu
+        run: cross build --release --bin adl --target aarch64-unknown-linux-gnu
 
       - name: Copy binary
         shell: bash
@@ -111,16 +111,16 @@ jobs:
 
             | Platform | File |
             |---|---|
-            | Linux x86_64 | `btg-linux-x86_64` |
-            | Linux ARM64 — Raspberry Pi 3/4/5 | `btg-linux-aarch64` |
-            | Windows x86_64 | `btg-windows-x86_64.exe` |
-            | macOS x86_64 | `btg-macos-x86_64` |
+            | Linux x86_64 | `adl-linux-x86_64` |
+            | Linux ARM64 — Raspberry Pi 3/4/5 | `adl-linux-aarch64` |
+            | Windows x86_64 | `adl-windows-x86_64.exe` |
+            | macOS x86_64 | `adl-macos-x86_64` |
 
             ### Quick Start
 
             1. Download the binary for your platform
             2. Linux/macOS: `chmod +x btg-linux-x86_64 && mv btg-linux-x86_64 btg`
-            3. Create a wallet: `./btg wallet --data-dir ./wallet new mywallet`
+            3. Create a wallet: `./adl wallet --data-dir ./wallet new mywallet`
             4. Follow the [Mining Guide](https://github.com/${{ github.repository }}/blob/main/MINING_GUIDE.md)
 
             ### Bootstrap node
@@ -132,9 +132,9 @@ jobs:
             ### Changelog
             See commit history for changes in this release.
           files: |
-            artifacts/btg-linux-x86_64/btg-linux-x86_64
-            artifacts/btg-linux-aarch64/btg-linux-aarch64
-            artifacts/btg-windows-x86_64.exe/btg-windows-x86_64.exe
-            artifacts/btg-macos-x86_64/btg-macos-x86_64
+            artifacts/adl-linux-x86_64/adl-linux-x86_64
+            artifacts/adl-linux-aarch64/adl-linux-aarch64
+            artifacts/adl-windows-x86_64.exe/adl-windows-x86_64.exe
+            artifacts/adl-macos-x86_64/adl-macos-x86_64
           draft: false
           prerelease: false
