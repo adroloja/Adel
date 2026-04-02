@@ -60,7 +60,7 @@ impl Node {
         // ── 2. Genesis block ──────────────────────────────────────────────────
         if store.get_chain_height() == 0 {
             info!("no blocks found — inserting genesis block");
-            let genesis = build_genesis(cfg.coinbase_hash(), None);
+            let genesis = build_genesis([0u8; 20], None);
             store.insert_block(&genesis)?;
             let hash_hex = hex::encode(genesis.hash());
             info!(hash = %hash_hex, "genesis block inserted");
@@ -396,7 +396,11 @@ fn build_network_config(cfg: &NodeConfig) -> NetworkConfig {
     NetworkConfig {
         listen_port:     port,
         network_magic:   if cfg.testnet { NETWORK_MAGIC_TESTNET } else { NETWORK_MAGIC_MAINNET },
-        seed_peers:      cfg.network.bootstrap_peers.clone(),
+        seed_peers:      if cfg.network.bootstrap_peers.is_empty() && !cfg.testnet {
+            bgd_network::NetworkConfig::mainnet().seed_peers
+        } else {
+            cfg.network.bootstrap_peers.clone()
+        },
         max_outbound:    cfg.network.max_peers / 2,
         max_inbound:     cfg.network.max_peers / 2,
         min_connections: 4,

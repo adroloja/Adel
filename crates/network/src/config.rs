@@ -7,7 +7,7 @@ use bgd_core::params::{
 use serde::{Deserialize, Serialize};
 
 const MAINNET_SEEDS: &[&str] = &[
-    "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWDDFDsjL1cqqoZjAdGRU5Z5qaQ82n3DTjGc4FsKCmicFr",
+    "/ip4/217.160.248.238/tcp/30333",
 ];
 
 const TESTNET_SEEDS: &[&str] = &[
