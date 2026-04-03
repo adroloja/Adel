@@ -120,6 +120,13 @@ enum Commands {
     /// Print genesis block information
     Genesis,
 
+    /// Recompute total_supply by scanning every block (fixes nodes with double-counted supply)
+    RepairSupply {
+        /// RocksDB data directory (must be stopped first)
+        #[arg(long, default_value = "./data/chaindb")]
+        db_path: PathBuf,
+    },
+
     /// Staking operations
     Stake {
         #[arg(long, default_value = "http://127.0.0.1:8332")]
@@ -259,6 +266,14 @@ async fn main() -> anyhow::Result<()> {
         Commands::Genesis => {
             let block = genesis::build_genesis([0u8; 20], None);
             genesis::print_genesis_info(&block);
+        }
+
+        Commands::RepairSupply { db_path } => {
+            use bgd_storage::ChainDB;
+            let store = ChainDB::open(&db_path)?;
+            let supply = store.repair_total_supply()?;
+            let adl = supply as f64 / 100_000_000.0;
+            println!("Supply repaired: {supply} sats ({adl:.8} ADL)");
         }
 
         Commands::Stake { rpc_url, cmd: _ } => {

@@ -126,6 +126,13 @@ impl ChainDB {
         let height = block.height();
         let hash   = block.hash();
 
+        // Idempotency guard: skip if this exact block is already stored.
+        if let Ok(Some(existing)) = self.get_block_by_height(height) {
+            if existing.hash() == hash {
+                return Ok(());
+            }
+        }
+
         // Read metadata that must be updated but cannot be read inside a batch.
         let current_height = self.get_chain_height();
         let prev_supply = self.get_total_supply_mined();
@@ -181,11 +188,12 @@ impl ChainDB {
         // Metadata — only advance the chain tip forward, never roll it back.
         // This prevents a peer broadcasting a lower-height block from resetting
         // META_KEY_CHAIN_HEIGHT and making the node appear to lose its history.
+        // Supply follows the same rule: only update when extending the tip.
         if height >= current_height {
             batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(height));
             batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH,    &hash);
+            batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, new_supply.to_le_bytes());
         }
-        batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, new_supply.to_le_bytes());
 
         self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
         debug!(height, hash = %hex::encode(hash), txs = block.transactions.len(), "block written");
@@ -250,6 +258,27 @@ impl ChainDB {
     pub fn get_total_supply_mined(&self) -> u64 {
         self.read_u64_le(CF_METADATA, META_KEY_TOTAL_SUPPLY)
             .unwrap_or_else(|e| { warn!("read total_supply: {e}"); 0 })
+    }
+
+    /// Recompute `total_supply` by summing every coinbase output in the chain.
+    ///
+    /// Call this once after upgrading nodes that had the double-count bug.
+    /// Safe to call at any time; the result is written atomically.
+    pub fn repair_total_supply(&self) -> BgdResult<u64> {
+        let tip = self.get_chain_height();
+        let mut supply: u64 = 0;
+        for h in 0..=tip {
+            if let Some(block) = self.get_block_by_height(h)? {
+                if let Some(cb) = block.coinbase() {
+                    supply = supply.saturating_add(cb.outputs.iter().map(|o| o.amount).sum::<u64>());
+                }
+            }
+        }
+        let mut batch = WriteBatch::default();
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
+        self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
+        info!(supply, tip, "total_supply repaired by scanning chain");
+        Ok(supply)
     }
 
     // ── Chain reorganisation ──────────────────────────────────────────────────
