@@ -584,30 +584,29 @@ impl ChainDB {
 
     /// Return all unspent outputs for a given 20-byte address hash.
     ///
-    /// Returns `(txid, output_idx, amount)` triples sorted by insertion order.
+    /// Returns `(txid, output_idx, amount)` triples for all unspent outputs
+    /// owned by `addr`.
+    ///
+    /// Scans `CF_UTXO` directly (the authoritative unspent-output set) instead
+    /// of the `CF_ADDR_UTXO` secondary index, which has had persistent issues
+    /// with RocksDB prefix-extractor interaction returning only the first entry.
+    /// For a testnet with thousands of blocks this full scan is fast enough.
     pub fn get_utxos_for_address(&self, addr: &[u8; 20]) -> BgdResult<Vec<(Hash256, u32, u64)>> {
-        let cf = self.cf(CF_ADDR_UTXO);
+        let cf = self.cf(CF_UTXO);
         let mut results = Vec::new();
-        // Use a raw iterator with default ReadOptions (no prefix_same_as_start,
-        // no prefix extractor involvement) so all UTXOs for this address are
-        // returned regardless of the CF's prefix extractor history.
         let mut raw = self.db.raw_iterator_cf_opt(&cf, ReadOptions::default());
-        raw.seek(addr.as_slice());
+        raw.seek_to_first();
         loop {
-            if !raw.valid() {
-                break;
-            }
+            if !raw.valid() { break; }
             let key = match raw.key() { Some(k) => k, None => break };
-            if key.len() < 20 || &key[..20] != addr.as_slice() {
-                break;
-            }
-            if key.len() >= 56 {
+            if key.len() >= 36 {
                 if let Some(val) = raw.value() {
-                    if val.len() >= 8 {
-                        let txid = Hash256(key[20..52].try_into().unwrap());
-                        let idx  = u32::from_le_bytes(key[52..56].try_into().unwrap());
-                        let amt  = u64::from_le_bytes(val[..8].try_into().unwrap());
-                        results.push((txid, idx, amt));
+                    if let Ok(output) = de::<TxOutput>(val) {
+                        if &output.recipient_hash == addr {
+                            let txid = Hash256(key[..32].try_into().unwrap());
+                            let idx  = u32::from_le_bytes(key[32..36].try_into().unwrap());
+                            results.push((txid, idx, output.amount));
+                        }
                     }
                 }
             }
