@@ -89,6 +89,17 @@ pub struct GetHeaders {
     pub max_count: u16,
 }
 
+/// A transaction broadcast over the P2P network, including the Dilithium3
+/// public keys needed to verify its signatures on the receiving end.
+///
+/// One entry in `pubkeys` per entry in `tx.signatures`, in the same order.
+/// Each entry is the raw 1952-byte Dilithium3 public key.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxAnnouncement {
+    pub tx:      Transaction,
+    pub pubkeys: Vec<Vec<u8>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TxBatch {
     pub transactions: Vec<Transaction>,
@@ -108,7 +119,7 @@ pub enum Message {
     Handshake(Handshake),
     NewBlock(Box<Block>),
     NewBlockHeader(BlockHeader),
-    TxBroadcast(Transaction),
+    TxBroadcast(TxAnnouncement),
     TxBatch(TxBatch),
     GetBlocks(GetBlocks),
     GetHeaders(GetHeaders),

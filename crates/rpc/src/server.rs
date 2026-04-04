@@ -417,9 +417,18 @@ async fn m_sendrawtransaction(ctx: &NodeContext, id: Value, params: Value) -> Js
     let now = unix_now_ms() / 1000;
     let utxo_view = StoreUtxoView(Arc::clone(&ctx.store));
 
-    match ctx.mempool.submit(TxSubmission { tx, pubkeys }, now, &utxo_view) {
-        Ok(txid) => JsonRpcResponse::ok(id, json!(hex::encode(txid.0))),
-        Err(e)   => JsonRpcResponse::err(id, -32010, e.to_string()),
+    match ctx.mempool.submit(TxSubmission { tx: tx.clone(), pubkeys: pubkeys.clone() }, now, &utxo_view) {
+        Ok(txid) => {
+            // Propagate to peers now that the tx is locally accepted.
+            if let Some(swarm) = &ctx.swarm {
+                let swarm2 = Arc::clone(swarm);
+                tokio::spawn(async move {
+                    let _ = swarm2.broadcast_tx(tx, pubkeys).await;
+                });
+            }
+            JsonRpcResponse::ok(id, json!(hex::encode(txid.0)))
+        }
+        Err(e) => JsonRpcResponse::err(id, -32010, e.to_string()),
     }
 }
 

@@ -13,8 +13,8 @@ pub enum NetworkEvent {
     PeerBanned      { peer_id: PeerId },
     /// New block received via gossip (full block)
     BlockGossip     { from: PeerId, block: Box<Block> },
-    /// New transaction received via gossip
-    TxGossip        { from: PeerId, tx: Transaction },
+    /// New transaction received via gossip (with pubkeys for signature verification)
+    TxGossip        { from: PeerId, tx: Transaction, pubkeys: Vec<Vec<u8>> },
     /// BFT vote received via gossip
     BftVoteGossip   { from: PeerId, vote: WireBftVote },
     /// A single block received during IBD (ordered from peer)
@@ -32,7 +32,7 @@ pub enum NetworkEvent {
 #[derive(Debug)]
 pub enum NetworkCommand {
     BroadcastBlock(Box<Block>),
-    BroadcastTx(Transaction),
+    BroadcastTx(Transaction, Vec<Vec<u8>>),
     BroadcastBftVote(WireBftVote),
     ConnectPeer(Multiaddr),
     DisconnectPeer(PeerId),

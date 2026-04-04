@@ -28,7 +28,7 @@ use crate::{
     config::NetworkConfig,
     events::{BlockRequestId, NetworkCommand, NetworkEvent},
     peer::{PeerDirection, PeerInfo, PeerManager},
-    protocol::WireBftVote,
+    protocol::{TxAnnouncement, WireBftVote},
 };
 
 // ── Topic constants ───────────────────────────────────────────────────────────
@@ -135,8 +135,8 @@ impl SwarmManager {
         self.send(NetworkCommand::BroadcastBlock(Box::new(block))).await
     }
 
-    pub async fn broadcast_tx(&self, tx: Transaction) -> Result<(), NetworkError> {
-        self.send(NetworkCommand::BroadcastTx(tx)).await
+    pub async fn broadcast_tx(&self, tx: Transaction, pubkeys: Vec<Vec<u8>>) -> Result<(), NetworkError> {
+        self.send(NetworkCommand::BroadcastTx(tx, pubkeys)).await
     }
 
     pub async fn broadcast_bft_vote(&self, vote: WireBftVote) -> Result<(), NetworkError> {
@@ -402,11 +402,12 @@ async fn handle_behaviour_event(
                     }
                 }
             } else if topic == tx_topic {
-                match bincode::deserialize::<Transaction>(&message.data) {
-                    Ok(tx) => {
+                match bincode::deserialize::<TxAnnouncement>(&message.data) {
+                    Ok(ann) => {
                         let _ = event_tx.send(NetworkEvent::TxGossip {
                             from: propagation_source,
-                            tx,
+                            tx:      ann.tx,
+                            pubkeys: ann.pubkeys,
                         }).await;
                     }
                     Err(_) => {
@@ -610,8 +611,9 @@ async fn handle_command(
                 }
             }
         }
-        NetworkCommand::BroadcastTx(tx) => {
-            if let Ok(data) = bincode::serialize(&tx) {
+        NetworkCommand::BroadcastTx(tx, pubkeys) => {
+            let ann = TxAnnouncement { tx, pubkeys };
+            if let Ok(data) = bincode::serialize(&ann) {
                 let topic = IdentTopic::new(TOPIC_TXS);
                 if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topic, data) {
                     warn!("gossip tx publish failed: {e}");

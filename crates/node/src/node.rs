@@ -20,7 +20,8 @@ use std::{
 
 use bgd_consensus::pow::verify_pow;
 use bgd_core::params::genesis_difficulty_target;
-use bgd_mempool::Mempool;
+use bgd_core::transaction::TxId;
+use bgd_mempool::{Mempool, TxSubmission, UtxoView};
 use bgd_network::{NetworkConfig, NetworkEvent, SwarmManager};
 use bgd_rpc::{NodeContext, RpcServer};
 use bgd_storage::ChainStore;
@@ -126,10 +127,11 @@ impl Node {
 
         // ── 8. RPC server ─────────────────────────────────────────────────────
         if cfg.rpc.enabled {
-            let ctx = NodeContext::new(
+            let mut ctx = NodeContext::new(
                 Arc::clone(&store),
                 Arc::clone(&mempool),
             );
+            ctx.swarm = Some(Arc::clone(&swarm));
             let rpc_addr = cfg.rpc.listen_addr.clone();
             let mut rpc_shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
@@ -309,12 +311,21 @@ async fn handle_network_event(
             }
         }
 
-        NetworkEvent::TxGossip { from, tx } => {
-            // Relay without mempool insertion — full sig verify needs pubkeys.
-            // TODO: embed Dilithium3 pubkeys in the P2P wire message.
-            debug!(from = %from, txid = %tx.txid(), "tx gossip relayed");
-            let swarm2 = Arc::clone(swarm);
-            tokio::spawn(async move { let _ = swarm2.broadcast_tx(tx).await; });
+        NetworkEvent::TxGossip { from, tx, pubkeys } => {
+            let txid = tx.txid();
+            let utxo_view = StoreUtxoView(Arc::clone(store));
+            let now = unix_now();
+            match mempool.submit(TxSubmission { tx: tx.clone(), pubkeys: pubkeys.clone() }, now, &utxo_view) {
+                Ok(_) => {
+                    debug!(from = %from, txid = %txid, "tx gossip accepted into mempool");
+                    // Re-broadcast so peers that haven't seen it yet receive it.
+                    let swarm2 = Arc::clone(swarm);
+                    tokio::spawn(async move { let _ = swarm2.broadcast_tx(tx, pubkeys).await; });
+                }
+                Err(e) => {
+                    debug!(from = %from, txid = %txid, err = %e, "tx gossip rejected");
+                }
+            }
         }
 
         NetworkEvent::SyncBlock { block } => {
@@ -416,4 +427,14 @@ fn unix_now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+// ── UTXO view backed by the chain store ──────────────────────────────────────
+
+struct StoreUtxoView(Arc<ChainStore>);
+
+impl UtxoView for StoreUtxoView {
+    fn is_unspent(&self, txid: &TxId, output_idx: u16) -> bool {
+        self.0.is_utxo_unspent(&txid.0, output_idx as u32)
+    }
 }

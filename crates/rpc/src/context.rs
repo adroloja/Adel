@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, atomic::AtomicU64};
 use bgd_mempool::Mempool;
+use bgd_network::SwarmManager;
 use bgd_storage::ChainStore;
 
 /// Everything an RPC handler may need from the running node.
@@ -11,6 +12,8 @@ use bgd_storage::ChainStore;
 pub struct NodeContext {
     pub store:      Arc<ChainStore>,
     pub mempool:    Arc<Mempool>,
+    /// Network swarm — used to propagate accepted transactions to peers.
+    pub swarm:      Option<Arc<SwarmManager>>,
     /// Rolling hashrate estimate in hashes-per-second (updated by the miner).
     pub hashrate:   Arc<AtomicU64>,
     /// Current connected peer count (updated by the network layer).
@@ -25,6 +28,7 @@ impl NodeContext {
         NodeContext {
             store,
             mempool,
+            swarm:      None,
             hashrate:   Arc::new(AtomicU64::new(0)),
             peer_count: Arc::new(AtomicU64::new(0)),
             auth_token: None,
