@@ -23,8 +23,8 @@
 use std::{collections::HashSet, path::Path, sync::Arc};
 
 use rocksdb::{
-    BlockBasedOptions, ColumnFamilyDescriptor, DBCompressionType, IteratorMode, Options,
-    ReadOptions, WriteBatch, DB,
+    BlockBasedOptions, ColumnFamilyDescriptor, DBCompressionType, Options, ReadOptions,
+    WriteBatch, DB,
 };
 use tracing::{debug, info, warn};
 
@@ -588,25 +588,33 @@ impl ChainDB {
     pub fn get_utxos_for_address(&self, addr: &[u8; 20]) -> BgdResult<Vec<(Hash256, u32, u64)>> {
         let cf = self.cf(CF_ADDR_UTXO);
         let mut results = Vec::new();
-        // Use a plain seek iterator (no prefix_same_as_start) so that all UTXOs
-        // for this address are returned regardless of whether the CF was opened
-        // with or without a prefix extractor.
-        let mut opts = ReadOptions::default();
-        opts.set_total_order_seek(true);
-        let iter = self.db.iterator_cf_opt(&cf, opts, IteratorMode::From(addr, rocksdb::Direction::Forward));
-        for item in iter {
-            let (key, val) = item.map_err(|e| BgdError::Storage(e.to_string()))?;
-            // Stop once we've passed all keys with this address prefix.
+        // Use a raw iterator with default ReadOptions (no prefix_same_as_start,
+        // no prefix extractor involvement) so all UTXOs for this address are
+        // returned regardless of the CF's prefix extractor history.
+        let mut raw = self.db.raw_iterator_cf_opt(&cf, ReadOptions::default());
+        raw.seek(addr.as_slice());
+        loop {
+            if !raw.valid() {
+                break;
+            }
+            let key = match raw.key() { Some(k) => k, None => break };
             if key.len() < 20 || &key[..20] != addr.as_slice() {
                 break;
             }
-            if key.len() < 56 || val.len() < 8 {
-                continue; // corrupted entry
+            if key.len() >= 56 {
+                if let Some(val) = raw.value() {
+                    if val.len() >= 8 {
+                        let txid = Hash256(key[20..52].try_into().unwrap());
+                        let idx  = u32::from_le_bytes(key[52..56].try_into().unwrap());
+                        let amt  = u64::from_le_bytes(val[..8].try_into().unwrap());
+                        results.push((txid, idx, amt));
+                    }
+                }
             }
-            let txid = Hash256(key[20..52].try_into().unwrap());
-            let idx  = u32::from_le_bytes(key[52..56].try_into().unwrap());
-            let amt  = u64::from_le_bytes(val[..8].try_into().unwrap());
-            results.push((txid, idx, amt));
+            raw.next();
+        }
+        if let Err(e) = raw.status() {
+            return Err(BgdError::Storage(e.to_string()));
         }
         Ok(results)
     }
