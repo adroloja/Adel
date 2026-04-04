@@ -23,7 +23,8 @@
 use std::{collections::HashSet, path::Path, sync::Arc};
 
 use rocksdb::{
-    BlockBasedOptions, ColumnFamilyDescriptor, DBCompressionType, Options, WriteBatch, DB,
+    BlockBasedOptions, ColumnFamilyDescriptor, DBCompressionType, IteratorMode, Options,
+    ReadOptions, WriteBatch, DB,
 };
 use tracing::{debug, info, warn};
 
@@ -587,9 +588,15 @@ impl ChainDB {
     pub fn get_utxos_for_address(&self, addr: &[u8; 20]) -> BgdResult<Vec<(Hash256, u32, u64)>> {
         let cf = self.cf(CF_ADDR_UTXO);
         let mut results = Vec::new();
-        for item in self.db.prefix_iterator_cf(&cf, addr) {
+        // Use a plain seek iterator (no prefix_same_as_start) so that all UTXOs
+        // for this address are returned regardless of whether the CF was opened
+        // with or without a prefix extractor.
+        let mut opts = ReadOptions::default();
+        opts.set_total_order_seek(true);
+        let iter = self.db.iterator_cf_opt(&cf, opts, IteratorMode::From(addr, rocksdb::Direction::Forward));
+        for item in iter {
             let (key, val) = item.map_err(|e| BgdError::Storage(e.to_string()))?;
-            // Stop if we've left the prefix.
+            // Stop once we've passed all keys with this address prefix.
             if key.len() < 20 || &key[..20] != addr.as_slice() {
                 break;
             }
