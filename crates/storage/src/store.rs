@@ -91,14 +91,21 @@ impl ChainDB {
         let mut utxo_opts = cf_opts(64);
         utxo_opts.set_block_based_table_factory(&utxo_bbo);
 
+        // ── addr_utxo CF: prefix extractor for efficient address scans ──────────
+        // Keys are addr(20) ‖ txid(32) ‖ idx(4). A 20-byte fixed prefix extractor
+        // lets prefix_iterator_cf correctly enumerate all UTXOs for one address.
+        let mut addr_utxo_opts = cf_opts(32);
+        addr_utxo_opts.set_prefix_extractor(rocksdb::SliceTransform::create_fixed_prefix(20));
+
         // ── CF descriptors ────────────────────────────────────────────────────
         let cf_descriptors: Vec<ColumnFamilyDescriptor> = ALL_CFS
             .iter()
             .map(|&name| {
                 let opts = match name {
-                    CF_UTXO   => utxo_opts.clone(),
-                    CF_BLOCKS => cf_opts(64),
-                    _         => cf_opts(32),
+                    CF_UTXO      => utxo_opts.clone(),
+                    CF_BLOCKS    => cf_opts(64),
+                    CF_ADDR_UTXO => addr_utxo_opts.clone(),
+                    _            => cf_opts(32),
                 };
                 ColumnFamilyDescriptor::new(name, opts)
             })
