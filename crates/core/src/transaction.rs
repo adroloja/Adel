@@ -201,7 +201,11 @@ impl Transaction {
         Hash256::digest(&body)
     }
 
-    /// The bytes that signers commit to (no signatures, no coinbase_data).
+    /// The bytes that signers commit to (no signatures).
+    ///
+    /// For coinbase transactions the block height from `coinbase_data` is
+    /// appended so that every coinbase at a different height produces a unique
+    /// txid, even when the reward amount and miner address are identical.
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.push(self.version);
@@ -224,6 +228,12 @@ impl Transaction {
         }
         buf.extend_from_slice(&self.lock_time.to_le_bytes());
         buf.extend_from_slice(&self.fee.to_le_bytes());
+        // Coinbase height guarantees a unique txid per block regardless of
+        // reward amount or miner address (prevents duplicate-txid overwrite in
+        // the UTXO set).
+        if let Some(ref cd) = self.coinbase_data {
+            buf.extend_from_slice(&cd.height.to_le_bytes());
+        }
         buf
     }
 

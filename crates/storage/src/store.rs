@@ -289,6 +289,63 @@ impl ChainDB {
         Ok(supply)
     }
 
+    /// Rebuild `CF_UTXO` and `CF_ADDR_UTXO` from scratch by replaying every
+    /// stored block.
+    ///
+    /// Required after upgrading from a version where coinbase txids were not
+    /// unique (duplicate txids overwrote each other in the UTXO set).
+    /// Run with the node **stopped**.  Returns the number of unspent outputs.
+    pub fn reindex_utxos(&self) -> BgdResult<u64> {
+        let tip = self.get_chain_height();
+        let mut batch = WriteBatch::default();
+
+        // ── Step 1: clear existing UTXO entries ──────────────────────────────
+        for cf_name in [CF_UTXO, CF_ADDR_UTXO] {
+            let cf = self.cf(cf_name);
+            let mut raw = self.db.raw_iterator_cf_opt(&cf, ReadOptions::default());
+            raw.seek_to_first();
+            let mut keys: Vec<Vec<u8>> = Vec::new();
+            loop {
+                if !raw.valid() { break; }
+                if let Some(k) = raw.key() { keys.push(k.to_vec()); }
+                raw.next();
+            }
+            for k in keys {
+                batch.delete_cf(&self.cf(cf_name), k);
+            }
+        }
+
+        // ── Step 2: replay all blocks ─────────────────────────────────────────
+        let mut utxo_count: u64 = 0;
+        for h in 0..=tip {
+            if let Some(block) = self.get_block_by_height(h)? {
+                for tx in &block.transactions {
+                    let txid = tx.txid();
+                    for (idx, output) in tx.outputs.iter().enumerate() {
+                        let key  = utxo_key(&txid.0, idx as u32);
+                        let akey = addr_utxo_key(&output.recipient_hash, &txid.0, idx as u32);
+                        batch.put_cf(&self.cf(CF_UTXO),      key,  ser(output)?);
+                        batch.put_cf(&self.cf(CF_ADDR_UTXO), akey, output.amount.to_le_bytes());
+                        utxo_count += 1;
+                    }
+                    if !tx.is_coinbase() {
+                        for input in &tx.inputs {
+                            let key  = utxo_key(&input.prev_tx_hash.0, input.prev_output_idx as u32);
+                            let akey = addr_utxo_key(&input.pubkey_hash, &input.prev_tx_hash.0, input.prev_output_idx as u32);
+                            batch.delete_cf(&self.cf(CF_UTXO),      key);
+                            batch.delete_cf(&self.cf(CF_ADDR_UTXO), akey);
+                            utxo_count = utxo_count.saturating_sub(1);
+                        }
+                    }
+                }
+            }
+        }
+
+        self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
+        info!(utxo_count, tip, "UTXO index rebuilt");
+        Ok(utxo_count)
+    }
+
     // ── Chain reorganisation ──────────────────────────────────────────────────
 
     /// Replace all blocks above `fork_point` with `new_blocks`.
