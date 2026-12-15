@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
-use bgd_core::{Hash256, params::{MAX_VALIDATORS, MIN_STAKE, UNSTAKING_PERIOD}};
+use adel_core::{Hash256, params::{MAX_VALIDATORS, MIN_STAKE, UNSTAKING_PERIOD}};
 
 /// Current state of a registered validator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +153,7 @@ impl ValidatorSet {
 pub struct RegisterStakeRequest {
     /// Full Dilithium3 public key (1,952 bytes).
     pub pubkey: Vec<u8>,
-    /// Amount of ADL to stake, in satoshis.
+    /// Amount of ADEL to stake, in satoshis.
     pub stake: u64,
     /// Address that will receive staking rewards.
     pub reward_address: [u8; 20],
@@ -223,7 +223,7 @@ pub enum StakingError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bgd_core::params::UNSTAKING_PERIOD;
+    use adel_core::params::UNSTAKING_PERIOD;
 
     fn dummy_pubkey(id: u8) -> Vec<u8> {
         // 1952-byte Dilithium3 pubkey placeholder — use 32 bytes for test speed.

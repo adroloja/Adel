@@ -10,7 +10,7 @@
 //! Rounding dust (from integer division) is accumulated in `undistributed` and
 //! can be burned or rolled forward by the caller.
 
-use bgd_core::params::FEE_BURN_PERCENT;
+use adel_core::params::FEE_BURN_PERCENT;
 
 use super::staking::ValidatorSet;
 
@@ -72,7 +72,7 @@ pub fn distribute_rewards(
 
     for v in &active {
         // Use u128 intermediate to prevent overflow when validator_pool * stake
-        // exceeds u64::MAX (possible with large stakes near the 21M ADL cap).
+        // exceeds u64::MAX (possible with large stakes near the 17M ADEL cap).
         // `saturating_mul` would silently cap at u64::MAX and lose proportionality.
         let share = ((validator_pool as u128)
             .saturating_mul(v.stake as u128)
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn equal_stake_splits_equally() {
-        use bgd_core::params::MIN_STAKE;
+        use adel_core::params::MIN_STAKE;
         let mut vs = ValidatorSet::new();
         vs.register(make_validator(0x01, MIN_STAKE)).unwrap();
         vs.register(make_validator(0x02, MIN_STAKE)).unwrap();
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn proportional_to_stake() {
-        use bgd_core::params::MIN_STAKE;
+        use adel_core::params::MIN_STAKE;
         let mut vs = ValidatorSet::new();
         // Validator A has 3× the stake of B
         vs.register(make_validator(0x01, MIN_STAKE * 3)).unwrap();
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn reward_addresses_match_validators() {
-        use bgd_core::params::MIN_STAKE;
+        use adel_core::params::MIN_STAKE;
         let mut vs = ValidatorSet::new();
         vs.register(make_validator(0x42, MIN_STAKE)).unwrap();
         let (rewards, _) = distribute_rewards(&vs, 1_000);

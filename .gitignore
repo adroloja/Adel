@@ -9,3 +9,10 @@ Cargo.lock.bak
 .idea/
 .vscode/
 *.log
+
+# Keys and local audit notes: never commit
+wallet.dat
+wallet.dat.tmp
+faucet_keypair.json
+*.node_identity.key
+AUDITORIA_SEGURIDAD.md

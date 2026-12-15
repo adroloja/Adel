@@ -1,11 +1,11 @@
 //! Adel node binary entry point.
 //!
 //! ```
-//! adl start          Start the full node (reads node.toml if present)
-//! adl status         Print chain stats from a running node's RPC
-//! adl stop           Signal a running node to shut down gracefully
-//! adl wallet <cmd>   Wallet operations (new, list, balance, send)
-//! adl genesis        Print hardcoded genesis block info
+//! adel start          Start the full node (reads node.toml if present)
+//! adel status         Print chain stats from a running node's RPC
+//! adel stop           Signal a running node to shut down gracefully
+//! adel wallet <cmd>   Wallet operations (new, list, balance, send)
+//! adel genesis        Print hardcoded genesis block info
 //! ```
 
 mod config;
@@ -23,7 +23,7 @@ use tracing_subscriber::{fmt, EnvFilter};
 
 #[derive(Parser)]
 #[command(
-    name    = "adl",
+    name    = "adel",
     version = env!("CARGO_PKG_VERSION"),
     about   = "Adel — Post-Quantum Sound Money",
 )]
@@ -32,14 +32,14 @@ struct Cli {
     command: Commands,
 
     /// Path to TOML configuration file (default: <db-path>/../node.toml)
-    #[arg(long, global = true, env = "ADL_CONFIG")]
+    #[arg(long, global = true, env = "ADEL_CONFIG")]
     config: Option<PathBuf>,
 
     /// Log level override (trace/debug/info/warn/error)
     #[arg(long, global = true, env = "RUST_LOG", default_value = "info")]
     log_level: String,
 
-    /// Connect to testnet instead of mainnet
+    /// Use testnet instead of mainnet (node, genesis and wallet signing)
     #[arg(long, global = true)]
     testnet: bool,
 }
@@ -47,18 +47,19 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Start the full node
+    #[command(alias = "run")]
     Start {
-        /// RocksDB data directory
-        #[arg(long, default_value = "./data/chaindb")]
-        db_path: PathBuf,
+        /// RocksDB data directory [default: ./data/chaindb]
+        #[arg(long)]
+        db_path: Option<PathBuf>,
 
-        /// JSON-RPC listen address
-        #[arg(long, default_value = "127.0.0.1:8332")]
-        rpc_addr: String,
+        /// JSON-RPC listen address [default: 127.0.0.1:8332]
+        #[arg(long)]
+        rpc_addr: Option<String>,
 
-        /// P2P listen address
-        #[arg(long, default_value = "0.0.0.0:30333")]
-        listen_addr: String,
+        /// P2P listen address [default: 0.0.0.0:30333]
+        #[arg(long)]
+        listen_addr: Option<String>,
 
         /// Bootstrap peer multiaddrs (repeatable)
         #[arg(long)]
@@ -73,24 +74,6 @@ enum Commands {
         mine_threads: usize,
 
         /// Coinbase reward address (bech32m)
-        #[arg(long, default_value = "")]
-        coinbase_address: String,
-    },
-
-    /// Alias for `start` (backward-compat)
-    Run {
-        #[arg(long, default_value = "./data/chaindb")]
-        db_path: PathBuf,
-        #[arg(long, default_value = "127.0.0.1:8332")]
-        rpc_addr: String,
-        #[arg(long, default_value = "0.0.0.0:30333")]
-        listen_addr: String,
-        #[arg(long)]
-        peer: Vec<String>,
-        #[arg(long)]
-        mine: bool,
-        #[arg(long, default_value = "0")]
-        mine_threads: usize,
         #[arg(long, default_value = "")]
         coinbase_address: String,
     },
@@ -119,20 +102,6 @@ enum Commands {
 
     /// Print genesis block information
     Genesis,
-
-    /// Recompute total_supply by scanning every block (fixes nodes with double-counted supply)
-    RepairSupply {
-        /// RocksDB data directory (must be stopped first)
-        #[arg(long, default_value = "./data/chaindb")]
-        db_path: PathBuf,
-    },
-
-    /// Rebuild the UTXO index by replaying all stored blocks (fixes duplicate coinbase txids)
-    Reindex {
-        /// RocksDB data directory (must be stopped first)
-        #[arg(long, default_value = "./data/chaindb")]
-        db_path: PathBuf,
-    },
 
     /// Staking operations
     Stake {
@@ -166,17 +135,17 @@ enum WalletCommands {
         #[arg(long, default_value = "http://127.0.0.1:8332")]
         rpc_url: String,
     },
-    /// Send ADL to a recipient address
+    /// Send ADEL to a recipient address
     Send {
-        /// Recipient 20-byte address hash (40 hex chars)
+        /// Recipient: adel1… / base58check address, or 40 hex chars
         #[arg(long)]
         to: String,
-        /// Amount in ADL (e.g. 1.5)
-        #[arg(long)]
-        amount: f64,
-        /// Fixed fee in ADL (default 0.0001)
-        #[arg(long, default_value = "0.0001")]
-        fee: f64,
+        /// Amount in ADEL (e.g. 1.5)
+        #[arg(long, value_parser = parse_adel)]
+        amount: u64,
+        /// Fixed fee in ADEL (default 0.0001)
+        #[arg(long, default_value = "0.0001", value_parser = parse_adel)]
+        fee: u64,
         /// Label of the sending key stored in this wallet
         #[arg(long, default_value = "default")]
         from_label: String,
@@ -230,18 +199,21 @@ async fn main() -> anyhow::Result<()> {
         Commands::Start {
             db_path, rpc_addr, listen_addr, peer,
             mine, mine_threads, coinbase_address,
-        } |
-        Commands::Run {
-            db_path, rpc_addr, listen_addr, peer,
-            mine, mine_threads, coinbase_address,
         } => {
-            let mut cfg = load_config(cli.config.as_deref(), &db_path)?;
+            let default_db = PathBuf::from("./data/chaindb");
+            let mut cfg = load_config(cli.config.as_deref(), db_path.as_ref().unwrap_or(&default_db))?;
 
-            // CLI flags override TOML values.
-            cfg.storage.db_path        = db_path;
-            cfg.rpc.listen_addr        = rpc_addr;
-            cfg.network.listen_addr    = listen_addr;
-            cfg.testnet                = cli.testnet;
+            // Only flags actually given override the TOML file.
+            if let Some(path) = db_path {
+                cfg.storage.db_path = path;
+            }
+            if let Some(addr) = rpc_addr {
+                cfg.rpc.listen_addr = addr;
+            }
+            if let Some(addr) = listen_addr {
+                cfg.network.listen_addr = addr;
+            }
+            cfg.testnet = cli.testnet;
             if !peer.is_empty() {
                 cfg.network.bootstrap_peers = peer;
             }
@@ -267,27 +239,17 @@ async fn main() -> anyhow::Result<()> {
         }
 
         Commands::Wallet { data_dir, cmd } => {
-            run_wallet_command(data_dir, cmd).await?;
+            let chain_id = if cli.testnet {
+                adel_core::params::CHAIN_ID_TESTNET
+            } else {
+                adel_core::params::CHAIN_ID_MAINNET
+            };
+            run_wallet_command(data_dir, cmd, chain_id).await?;
         }
 
         Commands::Genesis => {
-            let block = genesis::build_genesis([0u8; 20], None);
+            let block = genesis::build_genesis([0u8; 20], cli.testnet);
             genesis::print_genesis_info(&block);
-        }
-
-        Commands::RepairSupply { db_path } => {
-            use bgd_storage::ChainDB;
-            let store = ChainDB::open(&db_path)?;
-            let supply = store.repair_total_supply()?;
-            let adl = supply as f64 / 100_000_000.0;
-            println!("Supply repaired: {supply} sats ({adl:.8} ADL)");
-        }
-
-        Commands::Reindex { db_path } => {
-            use bgd_storage::ChainDB;
-            let store = ChainDB::open(&db_path)?;
-            let count = store.reindex_utxos()?;
-            println!("UTXO index rebuilt: {count} unspent outputs");
         }
 
         Commands::Stake { rpc_url, cmd: _ } => {
@@ -312,8 +274,11 @@ where
         "method": method,
         "params": params
     });
-    let resp = client
-        .post(url)
+    let mut request = client.post(url);
+    if let Ok(token) = std::env::var("ADEL_RPC_TOKEN") {
+        request = request.bearer_auth(token);
+    }
+    let resp = request
         .json(&body)
         .send()
         .await
@@ -335,7 +300,7 @@ where
 // ── Status command ────────────────────────────────────────────────────────────
 
 async fn run_status(rpc_url: &str) -> anyhow::Result<()> {
-    use bgd_rpc::types::{ChainInfo, MempoolInfoRpc};
+    use adel_rpc::types::{ChainInfo, MempoolInfoRpc};
 
     let info: ChainInfo      = rpc_call(rpc_url, "getchaininfo",  serde_json::json!([])).await?;
     let mp:   MempoolInfoRpc = rpc_call(rpc_url, "getmempoolinfo", serde_json::json!([])).await?;
@@ -345,7 +310,7 @@ async fn run_status(rpc_url: &str) -> anyhow::Result<()> {
     println!("  Best hash: {}", info.best_block_hash);
     println!("  Phase:     {}", info.phase);
     println!("  Mempool:   {} txs ({} bytes)", mp.tx_count, mp.total_bytes);
-    println!("  Min fee:   {} sat/byte", mp.min_fee_rate);
+    println!("  Min fee:   {} sat/kB", mp.min_fee_rate);
 
     Ok(())
 }
@@ -380,13 +345,17 @@ fn load_config(
 
 // ── Wallet command handler ────────────────────────────────────────────────────
 
-const SATS_PER_ADL: f64 = 100_000_000.0;
+const SATS_PER_ADEL: f64 = 100_000_000.0;
 
-async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::Result<()> {
-    use bgd_crypto::DilithiumPublicKey;
-    use bgd_wallet::{build_tx, Keystore, Mnemonic, Utxo};
-    use bgd_core::Hash256;
-    use bgd_rpc::types::{AddressUtxoEntry, BalanceInfo, TxHistoryEntry};
+async fn run_wallet_command(
+    data_dir: PathBuf,
+    cmd: WalletCommands,
+    chain_id: u32,
+) -> anyhow::Result<()> {
+    use adel_crypto::DilithiumPublicKey;
+    use adel_wallet::{build_tx, Keystore, Mnemonic, Utxo};
+    use adel_core::Hash256;
+    use adel_rpc::types::{AddressUtxoEntry, BalanceInfo, TxHistoryEntry};
 
     std::fs::create_dir_all(&data_dir)?;
     let wallet_path = data_dir.join("wallet.dat");
@@ -394,56 +363,33 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
     match cmd {
         // ── wallet new ────────────────────────────────────────────────────────
         WalletCommands::New { label } => {
-            let mnemonic = Mnemonic::generate();
-
-            println!();
-            println!("╔══════════════════════════════════════════════════════════════╗");
-            println!("║              ⚠  WRITE DOWN YOUR RECOVERY SEED  ⚠            ║");
-            println!("╠══════════════════════════════════════════════════════════════╣");
-            println!("║                                                              ║");
-            let phrase = mnemonic.to_phrase();
-            let words: Vec<&str> = phrase.split_whitespace().collect();
-            for (chunk_idx, row) in words.chunks(4).enumerate() {
-                let base = chunk_idx * 4;
-                let line = row.iter()
-                    .enumerate()
-                    .map(|(i, w)| format!("{:2}. {:12}", base + i + 1, w))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                println!("║  {line:<60}║");
-            }
-            println!("║                                                              ║");
-            println!("╠══════════════════════════════════════════════════════════════╣");
-            println!("║  You need BOTH this seed AND your password to open wallet.   ║");
-            println!("║  Losing either means PERMANENT loss of funds.               ║");
-            println!("╚══════════════════════════════════════════════════════════════╝");
-            println!();
-
-            let password = rpassword_prompt("Choose wallet password: ")?;
-            let confirm  = rpassword_prompt("Confirm password: ")?;
-            if password != confirm {
-                anyhow::bail!("passwords do not match");
-            }
-
-            let mut ks = if wallet_path.exists() {
+            // A seed is only shown when it really is the new wallet's seed.
+            let (mut ks, password) = if wallet_path.exists() {
                 println!("Loading existing wallet to add key '{label}'…");
-                let existing_mnemonic_phrase = rpassword_prompt("Existing wallet mnemonic: ")?;
-                let existing_mnemonic = Mnemonic::from_phrase(&existing_mnemonic_phrase)
+                let phrase = rpassword_prompt("Existing wallet mnemonic: ")?;
+                let mnemonic = Mnemonic::from_phrase(&phrase)
                     .map_err(|e| anyhow::anyhow!("invalid mnemonic: {e}"))?;
-                let existing_pw = rpassword_prompt("Existing wallet password: ")?;
-                Keystore::load(&wallet_path, &existing_pw, Some(&existing_mnemonic))
-                    .map_err(|e| anyhow::anyhow!("failed to open existing wallet: {e}"))?
+                let password = rpassword_prompt("Existing wallet password: ")?;
+                let ks = Keystore::load(&wallet_path, &password, Some(&mnemonic))
+                    .map_err(|e| anyhow::anyhow!("failed to open existing wallet: {e}"))?;
+                (ks, password)
             } else {
-                Keystore::new_with_mnemonic(&mnemonic)
+                let mnemonic = Mnemonic::generate();
+                print_seed(&mnemonic.to_phrase());
+                let password = rpassword_prompt("Choose wallet password: ")?;
+                if password != rpassword_prompt("Confirm password: ")? {
+                    anyhow::bail!("passwords do not match");
+                }
+                (Keystore::new_with_mnemonic(&mnemonic), password)
             };
 
-            let addr = ks.generate_key(&label);
+            let addr = ks.generate_key(&label)?;
             ks.save(&wallet_path, &password)
                 .map_err(|e| anyhow::anyhow!("failed to save wallet: {e}"))?;
 
             let pk = ks.get_keypair(&label)
                 .map(|kp| DilithiumPublicKey(kp.public_key.clone()))
-                .unwrap();
+                .ok_or_else(|| anyhow::anyhow!("key '{label}' was not stored"))?;
             let hash20 = pk.address_hash();
 
             println!();
@@ -502,11 +448,11 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
                 "getaddressbalance",
                 serde_json::json!([addr_hex]),
             ).await?;
-            let adl = info.confirmed   as f64 / SATS_PER_ADL;
-            let unc = info.unconfirmed as f64 / SATS_PER_ADL;
+            let adel = info.confirmed   as f64 / SATS_PER_ADEL;
+            let unc = info.unconfirmed as f64 / SATS_PER_ADEL;
             println!("Address:     {}", info.address);
-            println!("Confirmed:   {adl:.8} ADL");
-            println!("Unconfirmed: {unc:.8} ADL");
+            println!("Confirmed:   {adel:.8} ADEL");
+            println!("Unconfirmed: {unc:.8} ADEL");
         }
 
         // ── wallet send ───────────────────────────────────────────────────────
@@ -525,9 +471,6 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
             let to_hex = resolve_address_hex(&to)?;
             let mut to_bytes = [0u8; 20];
             to_bytes.copy_from_slice(&hex::decode(&to_hex)?);
-
-            let amount_sats = (amount * SATS_PER_ADL) as u64;
-            let fee_sats    = (fee    * SATS_PER_ADL) as u64;
 
             let utxo_entries: Vec<AddressUtxoEntry> = rpc_call(
                 &rpc_url,
@@ -549,23 +492,21 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
                 })
                 .collect();
 
-            let tx = build_tx(kp, to_bytes, amount_sats, fee_sats, utxos)
+            let tx = build_tx(kp, to_bytes, amount, fee, utxos, chain_id)
                 .map_err(|e| anyhow::anyhow!("build_tx: {e}"))?;
 
             let raw_hex = hex::encode(bincode::serialize(&tx)?);
-            let pk_hex  = hex::encode(&kp.public_key);
 
-            // sendrawtransaction params: [raw_tx, pubkeys]
             let txid_hex: String = rpc_call(
                 &rpc_url,
                 "sendrawtransaction",
-                serde_json::json!([raw_hex, [pk_hex]]),
+                serde_json::json!([raw_hex]),
             ).await?;
 
             println!("Transaction submitted!");
             println!("  txid:   {txid_hex}");
-            println!("  amount: {amount:.8} ADL");
-            println!("  fee:    {fee:.8} ADL");
+            println!("  amount: {:.8} ADEL", amount as f64 / SATS_PER_ADEL);
+            println!("  fee:    {:.8} ADEL", fee as f64 / SATS_PER_ADEL);
         }
 
         // ── wallet history ────────────────────────────────────────────────────
@@ -580,12 +521,12 @@ async fn run_wallet_command(data_dir: PathBuf, cmd: WalletCommands) -> anyhow::R
             if history.is_empty() {
                 println!("No transactions found in the last {limit} blocks.");
             } else {
-                println!("{:>8}  {:>12}  {}", "Height", "Amount (ADL)", "Txid");
+                println!("{:>8}  {:>12}  {}", "Height", "Amount (ADEL)", "Txid");
                 println!("{}", "-".repeat(76));
                 for entry in &history {
-                    let adl  = entry.amount_delta as f64 / SATS_PER_ADL;
-                    let sign = if adl >= 0.0 { "+" } else { "" };
-                    println!("{:>8}  {sign}{adl:>11.8}  {}", entry.block_height, entry.txid);
+                    let adel  = entry.amount_delta as f64 / SATS_PER_ADEL;
+                    let sign = if adel >= 0.0 { "+" } else { "" };
+                    println!("{:>8}  {sign}{adel:>11.8}  {}", entry.block_height, entry.txid);
                 }
             }
         }
@@ -598,12 +539,62 @@ fn resolve_address_hex(addr: &str) -> anyhow::Result<String> {
     if addr.len() == 40 && addr.chars().all(|c| c.is_ascii_hexdigit()) {
         return Ok(addr.to_lowercase());
     }
-    match bgd_crypto::Address::from_base58check(addr) {
-        Ok(a) => Ok(hex::encode(&a.0[..20])),
-        Err(_) => anyhow::bail!(
-            "invalid address '{addr}': expected 40-char hex (pubkey hash) \
-             or base58check Adel address"
-        ),
+    Ok(hex::encode(config::parse_address(addr)?))
+}
+
+/// Parse a decimal ADEL amount into satoshis, exactly (no floating point).
+fn parse_adel(text: &str) -> Result<u64, String> {
+    let bad = || format!("'{text}' is not an ADEL amount with at most 8 decimals");
+    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    if (whole.is_empty() && frac.is_empty()) || frac.len() > 8 || !digits(whole) || !digits(frac) {
+        return Err(bad());
+    }
+    let whole: u64 = if whole.is_empty() { 0 } else { whole.parse().map_err(|_| bad())? };
+    let frac: u64 = format!("{frac:0<8}").parse().map_err(|_| bad())?;
+    whole
+        .checked_mul(100_000_000)
+        .and_then(|w| w.checked_add(frac))
+        .ok_or_else(bad)
+}
+
+fn print_seed(phrase: &str) {
+    println!();
+    println!("╔══════════════════════════════════════════════════════════════╗");
+    println!("║              ⚠  WRITE DOWN YOUR RECOVERY SEED  ⚠            ║");
+    println!("╠══════════════════════════════════════════════════════════════╣");
+    println!("║                                                              ║");
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    for (chunk_idx, row) in words.chunks(4).enumerate() {
+        let base = chunk_idx * 4;
+        let line = row.iter()
+            .enumerate()
+            .map(|(i, w)| format!("{:2}. {:12}", base + i + 1, w))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!("║  {line:<60}║");
+    }
+    println!("║                                                              ║");
+    println!("╠══════════════════════════════════════════════════════════════╣");
+    println!("║  You need BOTH this seed AND your password to open wallet.   ║");
+    println!("║  Losing either means PERMANENT loss of funds.               ║");
+    println!("╚══════════════════════════════════════════════════════════════╝");
+    println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_adel;
+
+    #[test]
+    fn amounts_are_parsed_exactly() {
+        assert_eq!(parse_adel("1"), Ok(100_000_000));
+        assert_eq!(parse_adel("0.0001"), Ok(10_000));
+        assert_eq!(parse_adel("0.29"), Ok(29_000_000));
+        assert!(parse_adel("-1").is_err());
+        assert!(parse_adel("1.000000001").is_err());
+        assert!(parse_adel("1e9").is_err());
+        assert!(parse_adel("999999999999999").is_err());
     }
 }
 

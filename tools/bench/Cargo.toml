@@ -1,5 +1,5 @@
 [package]
-name = "bgd-bench"
+name = "adel-bench"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 description = "Transaction throughput benchmark for Adel"
 
 [[bin]]
-name = "bgd-bench"
+name = "adel-bench"
 path = "src/main.rs"
 
 [dependencies]
-bgd-core    = { workspace = true }
-bgd-crypto  = { workspace = true }
-bgd-wallet  = { workspace = true }
+adel-core    = { workspace = true }
+adel-crypto  = { workspace = true }
+adel-wallet  = { workspace = true }
 clap        = { workspace = true }
 reqwest     = { workspace = true }
 tokio       = { workspace = true }

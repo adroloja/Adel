@@ -7,7 +7,7 @@
 //! | `blocks`      | height(8 B, big-endian)                      | `Block` (bincode)          |
 //! | `block_index` | block_hash(32 B)                             | height(8 B, big-endian)    |
 //! | `transactions`| txid(32 B)                                   | `Transaction` (bincode)    |
-//! | `utxo`        | txid(32 B) ‖ output_idx(4 B LE)              | `TxOutput` (bincode)       |
+//! | `utxo`        | txid(32 B) ‖ output_idx(4 B LE)              | `UtxoEntry` (bincode)      |
 //! | `addr_utxo`   | addr_hash(20 B) ‖ txid(32 B) ‖ idx(4 B LE)  | amount(8 B LE)             |
 //! | `validators`  | pubkey_hash(20 B)                            | raw bytes (caller-encoded) |
 //! | `metadata`    | arbitrary string key                         | raw bytes                  |
@@ -25,6 +25,13 @@ pub const CF_VALIDATORS:   &str = "validators";
 pub const CF_METADATA:     &str = "metadata";
 pub const CF_CHECKPOINTS:  &str = "checkpoints";
 
+/// Blocks known to be valid-looking (PoW checked) but not on the active chain.
+pub const CF_SIDE_BLOCKS:  &str = "side_blocks";
+/// block_hash → (height, cumulative work) for every stored block.
+pub const CF_CHAIN_INDEX:  &str = "chain_index";
+/// block_hash → outputs the block spent, needed to disconnect it.
+pub const CF_UNDO:         &str = "undo";
+
 /// All column families that must be opened on DB start.
 pub const ALL_CFS: &[&str] = &[
     CF_BLOCKS,
@@ -35,6 +42,9 @@ pub const ALL_CFS: &[&str] = &[
     CF_VALIDATORS,
     CF_METADATA,
     CF_CHECKPOINTS,
+    CF_SIDE_BLOCKS,
+    CF_CHAIN_INDEX,
+    CF_UNDO,
 ];
 
 // ── Key encoding helpers ──────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-//! `bgd-crypto` — Post-quantum cryptographic primitives for Adel.
+//! `adel-crypto` — Post-quantum cryptographic primitives for Adel.
 //!
 //! ## Module overview
 //!
@@ -35,7 +35,7 @@ pub use dilithium::{
     sign, verify,
     Address, AddressError,
     KeyPair, Signature,
-    // Backward-compat aliases used by bgd-wallet
+    // Backward-compat aliases used by adel-wallet
     DilithiumKeypair, DilithiumPublicKey, DilithiumSignature,
     PK_SIZE, SK_SIZE, SIG_SIZE,
 };

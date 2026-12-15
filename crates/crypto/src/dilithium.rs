@@ -26,7 +26,7 @@
 //! let ok  = verify(message, &sig, &kp.public_key);
 //! ```
 //!
-//! **Backward-compat aliases** (used by `bgd-wallet`):
+//! **Backward-compat aliases** (used by `adel-wallet`):
 //! `DilithiumKeypair`, `DilithiumPublicKey`, `DilithiumSignature`
 
 use pqcrypto_dilithium::dilithium3::{self, DetachedSignature, PublicKey, SecretKey};
@@ -379,7 +379,7 @@ impl fmt::Display for Address {
 
 // ── Backward-compat aliases ───────────────────────────────────────────────────
 //
-// `bgd-wallet` and `bgd-consensus` import these names. They wrap the primary
+// `adel-wallet` and `adel-consensus` import these names. They wrap the primary
 // types so existing code continues to compile without modification.
 
 /// Backward-compatible alias: `DilithiumKeypair = KeyPair`.

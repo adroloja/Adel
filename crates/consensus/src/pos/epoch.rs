@@ -1,6 +1,6 @@
 //! Epoch management: tracks the current epoch and triggers epoch transitions.
 
-use bgd_core::params::EPOCH_LENGTH;
+use adel_core::params::EPOCH_LENGTH;
 
 #[derive(Debug, Clone)]
 pub struct EpochState {

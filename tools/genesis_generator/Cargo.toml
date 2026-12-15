@@ -1,5 +1,5 @@
 [package]
-name = "bgd-genesis-gen"
+name = "adel-genesis-gen"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,12 +7,12 @@ license.workspace = true
 description = "Genesis block generator for Adel mainnet/testnet"
 
 [[bin]]
-name = "bgd-genesis-gen"
+name = "adel-genesis-gen"
 path = "src/main.rs"
 
 [dependencies]
-bgd-core       = { workspace = true }
-bgd-crypto     = { workspace = true }
+adel-core       = { workspace = true }
+adel-crypto     = { workspace = true }
 clap           = { workspace = true }
 serde          = { workspace = true }
 serde_json     = { workspace = true }

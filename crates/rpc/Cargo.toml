@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-rpc"
+name        = "adel-rpc"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -7,11 +7,11 @@ license.workspace    = true
 description = "JSON-RPC 2.0 HTTP server for the Adel node"
 
 [dependencies]
-bgd-core      = { workspace = true }
-bgd-consensus = { workspace = true }
-bgd-mempool   = { workspace = true }
-bgd-network   = { workspace = true }
-bgd-storage   = { workspace = true }
+adel-core      = { workspace = true }
+adel-consensus = { workspace = true }
+adel-mempool   = { workspace = true }
+adel-network   = { workspace = true }
+adel-storage   = { workspace = true }
 axum          = { workspace = true }
 tower-http    = { workspace = true }
 tower         = { workspace = true }

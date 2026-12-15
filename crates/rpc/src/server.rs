@@ -4,7 +4,8 @@
 //! - `POST /`           — JSON-RPC 2.0 dispatcher (all methods)
 //! - `GET  /health`     — liveness probe
 //! - `GET  /openapi.json` — OpenAPI 3.0 specification
-//! - `GET  /docs`       — Swagger UI
+//!
+//! No CORS headers are sent, so web pages cannot call a local node.
 //!
 //! ## Auth
 //! When `NodeContext::auth_token` is `Some(token)`, every JSON-RPC request
@@ -23,17 +24,21 @@ use std::{
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
-    response::{Html, IntoResponse, Json, Response},
+    response::{IntoResponse, Json, Response},
     routing::{get, post},
     Router,
 };
 
-/// Maximum JSON-RPC request body size (64 KiB).
-///
-/// Raw transactions are at most ~8 KiB (Dilithium3 sig = 3309 B).
-/// A 64 KiB limit stops memory-exhaustion attacks while allowing
-/// multi-tx batch requests with generous headroom.
-const MAX_RPC_BODY_BYTES: usize = 64 * 1024;
+/// Maximum JSON-RPC request body size.  `submitblock` sends a whole block as
+/// hex, so this is twice `MAX_BLOCK_SIZE` plus the envelope.
+const MAX_RPC_BODY_BYTES: usize = 2 * MAX_BLOCK_SIZE + 64 * 1024;
+
+/// Requests executing at once; they run off the async threads that also drive
+/// the network and consensus.
+const MAX_CONCURRENT_REQUESTS: usize = 4;
+
+/// Newest blocks `getaddresstxs` may scan in one call.
+const MAX_HISTORY_BLOCKS: u64 = 1_000;
 use governor::{
     clock::DefaultClock,
     state::keyed::DefaultKeyedStateStore,
@@ -42,19 +47,18 @@ use governor::{
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
-use tower_http::cors::{Any, CorsLayer};
 use tracing::info;
 
-use bgd_core::{
+use adel_core::{
     block::Block,
-    params::{block_reward, genesis_difficulty_target, TARGET_BLOCK_TIME_MS},
+    params::{block_reward, COINBASE_MATURITY, MAX_BLOCK_SIZE, TARGET_BLOCK_TIME_MS},
     transaction::Transaction,
     Hash256,
 };
-use bgd_mempool::{TxSubmission, UtxoView};
+use adel_storage::Accepted;
 
 use crate::{
-    context::NodeContext,
+    context::{NodeContext, TipChange},
     types::*,
 };
 
@@ -68,16 +72,7 @@ type IpLimiter = RateLimiter<IpAddr, DefaultKeyedStateStore<IpAddr>, DefaultCloc
 struct AppState {
     ctx:     NodeContext,
     limiter: Arc<IpLimiter>,
-}
-
-// ── UtxoView adapter ──────────────────────────────────────────────────────────
-
-struct StoreUtxoView(Arc<bgd_storage::ChainStore>);
-
-impl UtxoView for StoreUtxoView {
-    fn is_unspent(&self, txid: &bgd_core::transaction::TxId, output_idx: u16) -> bool {
-        self.0.is_utxo_unspent(&txid.0, output_idx as u32)
-    }
+    workers: Arc<tokio::sync::Semaphore>,
 }
 
 // ── Server entry point ────────────────────────────────────────────────────────
@@ -93,20 +88,25 @@ impl RpcServer {
             .allow_burst(NonZeroU32::new(200).unwrap());
         let limiter = Arc::new(IpLimiter::keyed(quota));
 
-        let state = AppState { ctx, limiter };
+        // The per-IP table would otherwise grow for ever.
+        let sweeper = Arc::downgrade(&limiter);
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                let Some(limiter) = sweeper.upgrade() else { break };
+                limiter.retain_recent();
+            }
+        });
 
-        let cors = CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(Any)
-            .allow_headers(Any);
+        let workers = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_REQUESTS));
+        let state = AppState { ctx, limiter, workers };
 
         let app = Router::new()
             .route("/", post(handle_rpc))
             .route("/health", get(health_handler))
             .route("/openapi.json", get(openapi_handler))
-            .route("/docs", get(swagger_ui_handler))
             .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES))
-            .layer(cors)
             .with_state(state);
 
         let listener = TcpListener::bind(addr).await?;
@@ -175,7 +175,7 @@ async fn handle_rpc(
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .map(|t| t == expected)
+            .map(|t| constant_time_eq(t.as_bytes(), expected.as_bytes()))
             .unwrap_or(false);
         if !ok {
             return (
@@ -187,8 +187,20 @@ async fn handle_rpc(
     }
 
     // ── Dispatch ──────────────────────────────────────────────────────────────
-    let resp = dispatch(&state.ctx, req).await;
-    Json(resp).into_response()
+    let Ok(_permit) = state.workers.clone().acquire_owned().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let ctx = state.ctx.clone();
+    let runtime = tokio::runtime::Handle::current();
+    match tokio::task::spawn_blocking(move || runtime.block_on(dispatch(&ctx, req))).await {
+        Ok(resp) => Json(resp).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Compare without leaking, through timing, how much of a token was right.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 // ── Method dispatch ───────────────────────────────────────────────────────────
@@ -253,8 +265,8 @@ fn parse_addr_hex(s: &str) -> Result<[u8; 20], String> {
     Ok(arr)
 }
 
-fn validator_status_str(v: &bgd_consensus::pos::staking::Validator) -> String {
-    use bgd_consensus::pos::staking::ValidatorStatus;
+fn validator_status_str(v: &adel_consensus::pos::staking::Validator) -> String {
+    use adel_consensus::pos::staking::ValidatorStatus;
     match &v.status {
         ValidatorStatus::Active             => "active".into(),
         ValidatorStatus::Jailed             => "jailed".into(),
@@ -345,18 +357,22 @@ async fn m_getchaininfo(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
         Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
     };
 
-    // Difficulty target: use genesis target as fallback (real retarget logic in consensus).
-    let target = genesis_difficulty_target();
+    let target = match adel_consensus::expected_target(&*ctx.store, height + 1) {
+        Ok(t) => t,
+        Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
+    };
+    let median_time = adel_consensus::median_time_past(&*ctx.store, height + 1)
+        .unwrap_or_else(|_| unix_now_ms());
     let mut target_bytes = [0u8; 32];
     target.to_big_endian(&mut target_bytes);
 
     let info = ChainInfo {
-        chain:           "bitgold".into(),
+        chain:           "adel".into(),
         blocks:          height,
         best_block_hash: best_hash,
         difficulty:      hex::encode(target_bytes),
-        median_time:     unix_now_ms() / 1000,
-        chain_work:      "0x00".into(),
+        median_time:     median_time / 1000,
+        chain_work:      format!("0x{:x}", ctx.store.get_chain_work().unwrap_or_default()),
         phase:           "PoW".into(),
     };
     match serde_json::to_value(info) {
@@ -401,29 +417,16 @@ async fn m_sendrawtransaction(ctx: &NodeContext, id: Value, params: Value) -> Js
         Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
     };
 
-    // Optional pubkeys array at params[1].
-    let pubkeys: Vec<Vec<u8>> = if let Some(arr) = params.get(1).and_then(|v| v.as_array()) {
-        match arr.iter()
-            .map(|h| h.as_str().ok_or(()).and_then(|s| hex::decode(s).map_err(|_| ())))
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(p) => p,
-            Err(_) => return JsonRpcResponse::invalid_params(id, "params[1]: invalid pubkeys hex"),
-        }
-    } else {
-        vec![]
-    };
-
     let now = unix_now_ms() / 1000;
-    let utxo_view = StoreUtxoView(Arc::clone(&ctx.store));
+    let next_height = ctx.store.get_chain_height() + 1;
 
-    match ctx.mempool.submit(TxSubmission { tx: tx.clone(), pubkeys: pubkeys.clone() }, now, &utxo_view) {
+    match ctx.mempool.submit(tx.clone(), now, next_height, &*ctx.store) {
         Ok(txid) => {
             // Propagate to peers now that the tx is locally accepted.
             if let Some(swarm) = &ctx.swarm {
                 let swarm2 = Arc::clone(swarm);
                 tokio::spawn(async move {
-                    let _ = swarm2.broadcast_tx(tx, pubkeys).await;
+                    let _ = swarm2.broadcast_tx(tx).await;
                 });
             }
             JsonRpcResponse::ok(id, json!(hex::encode(txid.0)))
@@ -488,8 +491,18 @@ async fn m_getaddressutxos(ctx: &NodeContext, id: Value, params: Value) -> JsonR
     };
     match ctx.store.get_utxos_for_address(&addr) {
         Ok(utxos) => {
+            // Leave out coinbase outputs that cannot be spent yet, so wallets
+            // do not build transactions that would be rejected.
+            let next_height = ctx.store.get_chain_height() + 1;
             let entries: Vec<AddressUtxoEntry> = utxos
                 .into_iter()
+                .filter(|(txid, idx, _)| {
+                    matches!(
+                        ctx.store.get_utxo_entry(&txid.0, *idx),
+                        Ok(Some(u)) if !u.coinbase
+                            || next_height.saturating_sub(u.height) >= COINBASE_MATURITY
+                    )
+                })
                 .map(|(txid, output_idx, amount)| AddressUtxoEntry { txid, output_idx, amount })
                 .collect();
             match serde_json::to_value(entries) {
@@ -510,7 +523,7 @@ async fn m_getaddresstxs(ctx: &NodeContext, id: Value, params: Value) -> JsonRpc
         Ok(a) => a,
         Err(e) => return JsonRpcResponse::invalid_params(id, e),
     };
-    let limit = param_u64(&params, 1).unwrap_or(100);
+    let limit = param_u64(&params, 1).unwrap_or(100).min(MAX_HISTORY_BLOCKS);
 
     let best  = ctx.store.get_chain_height();
     let start = best.saturating_sub(limit.saturating_sub(1));
@@ -518,17 +531,22 @@ async fn m_getaddresstxs(ctx: &NodeContext, id: Value, params: Value) -> JsonRpc
     let mut entries = Vec::new();
     for h in start..=best {
         let Ok(Some(block)) = ctx.store.get_block_by_height(h) else { continue };
+        // Spent outputs are gone from the UTXO set; the undo data has them.
+        let spent = match ctx.store.get_spent_outputs(&block.hash()) {
+            Ok(s) => s,
+            Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
+        };
         for tx in &block.transactions {
-            let mut delta: i64 = 0;
+            let mut delta: i128 = 0;
             for out in &tx.outputs {
                 if out.recipient_hash == addr {
-                    delta += out.amount as i64;
+                    delta += i128::from(out.amount);
                 }
             }
             for inp in &tx.inputs {
-                if inp.pubkey_hash == addr {
-                    if let Ok(Some(prev)) = ctx.store.get_utxo(&inp.prev_tx_hash.0, inp.prev_output_idx as u32) {
-                        delta -= prev.amount as i64;
+                if let Some(prev) = spent.get(&(inp.prev_tx_hash, inp.prev_output_idx)) {
+                    if prev.output.recipient_hash == addr {
+                        delta -= i128::from(prev.output.amount);
                     }
                 }
             }
@@ -536,7 +554,7 @@ async fn m_getaddresstxs(ctx: &NodeContext, id: Value, params: Value) -> JsonRpc
                 entries.push(TxHistoryEntry {
                     txid:         tx.txid(),
                     block_height: h,
-                    amount_delta: delta,
+                    amount_delta: delta.clamp(i64::MIN.into(), i64::MAX.into()) as i64,
                 });
             }
         }
@@ -554,7 +572,10 @@ async fn m_getmininginfo(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
     use std::sync::atomic::Ordering;
 
     let height = ctx.store.get_chain_height();
-    let target  = genesis_difficulty_target();
+    let target = match adel_consensus::expected_target(&*ctx.store, height + 1) {
+        Ok(t) => t,
+        Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
+    };
     let mut tb  = [0u8; 32];
     target.to_big_endian(&mut tb);
     let hashrate = ctx.hashrate.load(Ordering::Relaxed);
@@ -575,23 +596,18 @@ async fn m_getmininginfo(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
 async fn m_getworktemplate(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcResponse {
     let coinbase_address = param_str(&params, 0).unwrap_or_default();
 
-    let height    = ctx.store.get_chain_height() + 1;
-    let prev_hash = match ctx.store.best_hash() {
-        Ok(h) => h.unwrap_or(Hash256::ZERO),
+    let next = match adel_consensus::next_block_params(&*ctx.store, ctx.store.get_chain_height()) {
+        Ok(p) => p,
         Err(e) => return JsonRpcResponse::internal(id, e.to_string()),
     };
-
-    let target = genesis_difficulty_target();
+    let height = next.height;
     let mut tb = [0u8; 32];
-    target.to_big_endian(&mut tb);
+    next.difficulty_target.to_big_endian(&mut tb);
 
     let coinbase_value = block_reward(height);
 
     // Collect pending transactions (up to 500 for the template).
-    let pending = ctx.mempool.select_transactions(
-        bgd_core::params::MAX_BLOCK_SIZE,
-        None,
-    );
+    let pending = ctx.mempool.select_transactions(MAX_BLOCK_SIZE - 4096, None);
     let transactions: Vec<String> = pending
         .into_iter()
         .filter_map(|tx| bincode::serialize(&tx).ok())
@@ -601,11 +617,13 @@ async fn m_getworktemplate(ctx: &NodeContext, id: Value, params: Value) -> JsonR
 
     let template = WorkTemplate {
         height,
-        prev_hash: hex::encode(prev_hash.0),
+        prev_hash: hex::encode(next.prev_hash),
         difficulty_target: hex::encode(tb),
+        seed_hash: hex::encode(next.seed_hash.0),
+        min_timestamp_exclusive: next.median_time_past,
         transactions,
         coinbase_value,
-        timestamp: unix_now_ms(),
+        timestamp: unix_now_ms().max(next.median_time_past + 1),
         coinbase_address,
     };
 
@@ -629,19 +647,21 @@ async fn m_submitblock(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcRe
         Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
     };
 
-    // Quick PoW check before insertion.
-    if let Err(e) = bgd_consensus::pow::verify_pow(&block.header) {
-        return JsonRpcResponse::err(id, -32020, format!("invalid PoW: {e}"));
-    }
-
-    match ctx.store.insert_block(&block) {
-        Ok(()) => {
-            // Evict confirmed txs from mempool.
-            let txids: Vec<_> = block.transactions.iter().map(|tx| tx.txid()).collect();
-            ctx.mempool.on_block_confirmed(&txids);
+    match ctx.store.accept_block(&block, unix_now_ms()) {
+        Ok(Accepted::Tip { connected, disconnected }) => {
+            match &ctx.tip_changes {
+                Some(tx) => {
+                    let _ = tx.send(TipChange { connected, disconnected }).await;
+                }
+                None => ctx
+                    .mempool
+                    .revalidate(ctx.store.get_chain_height() + 1, &*ctx.store),
+            }
             JsonRpcResponse::ok(id, json!("ok"))
         }
-        Err(e) => JsonRpcResponse::err(id, -32021, e.to_string()),
+        Ok(Accepted::SideChain) => JsonRpcResponse::ok(id, json!("side-chain")),
+        Ok(Accepted::Duplicate) => JsonRpcResponse::ok(id, json!("duplicate")),
+        Err(e) => JsonRpcResponse::err(id, -32020, format!("invalid block: {e}")),
     }
 }
 
@@ -656,7 +676,7 @@ async fn m_getvalidators(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
     let entries: Vec<ValidatorEntry> = raw_list
         .into_iter()
         .filter_map(|(key, data)| {
-            let v: bgd_consensus::pos::staking::Validator = bincode::deserialize(&data).ok()?;
+            let v: adel_consensus::pos::staking::Validator = bincode::deserialize(&data).ok()?;
             Some(ValidatorEntry {
                 pubkey_hash:    hex::encode(key),
                 stake:          v.stake,
@@ -690,7 +710,7 @@ async fn m_getvalidatorinfo(ctx: &NodeContext, id: Value, params: Value) -> Json
         Err(e)      => return JsonRpcResponse::internal(id, e.to_string()),
     };
 
-    let v: bgd_consensus::pos::staking::Validator = match bincode::deserialize(&raw) {
+    let v: adel_consensus::pos::staking::Validator = match bincode::deserialize(&raw) {
         Ok(val) => val,
         Err(e)  => return JsonRpcResponse::internal(id, format!("deserialize validator: {e}")),
     };
@@ -710,7 +730,7 @@ async fn m_getvalidatorinfo(ctx: &NodeContext, id: Value, params: Value) -> Json
     }
 }
 
-// ── OpenAPI + Swagger UI ──────────────────────────────────────────────────────
+// ── OpenAPI ──────────────────────────────────────────────────────
 
 async fn openapi_handler() -> impl IntoResponse {
     let spec = json!({
@@ -800,28 +820,4 @@ async fn openapi_handler() -> impl IntoResponse {
         "security": [{ "BearerAuth": [] }]
     });
     Json(spec)
-}
-
-async fn swagger_ui_handler() -> impl IntoResponse {
-    Html(r#"<!DOCTYPE html>
-<html>
-<head>
-  <title>Adel JSON-RPC API</title>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" type="text/css" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
-</head>
-<body>
-<div id="swagger-ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-<script>
-  SwaggerUIBundle({
-    url: "/openapi.json",
-    dom_id: '#swagger-ui',
-    presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
-    layout: "BaseLayout"
-  })
-</script>
-</body>
-</html>"#)
 }

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hash::Hash256;
-use crate::params::{DILITHIUM3_SIG_SIZE, FEE_BURN_PERCENT, MIN_TX_FEE};
-use crate::error::{BgdError, BgdResult};
+use crate::params::{FEE_BURN_PERCENT, MIN_TX_FEE};
+use crate::error::{AdelError, AdelResult};
 
 /// Transaction identifier: BLAKE3 of the canonical tx body (excl. signatures).
 pub type TxId = Hash256;
@@ -23,17 +23,18 @@ pub enum OutputType {
 pub struct TxSignature {
     /// 0x0001 = Dilithium3
     pub sig_type: u16,
-    /// Raw Dilithium3 signature (3,293 bytes)
+    /// Dilithium3 public key of the signer (1,952 bytes).  Consensus checks
+    /// that it hashes to the `recipient_hash` of the output being spent.
+    pub pubkey: Vec<u8>,
+    /// Raw Dilithium3 signature over [`Transaction::sighash`].
     pub data: Vec<u8>,
 }
 
 impl TxSignature {
     pub const SIG_TYPE_DILITHIUM3: u16 = 0x0001;
-    pub const WIRE_SIZE: usize = 2 + DILITHIUM3_SIG_SIZE; // 3,295 bytes
 
-    pub fn new_dilithium3(sig_bytes: Vec<u8>) -> Self {
-        debug_assert_eq!(sig_bytes.len(), DILITHIUM3_SIG_SIZE);
-        TxSignature { sig_type: Self::SIG_TYPE_DILITHIUM3, data: sig_bytes }
+    pub fn new_dilithium3(pubkey: Vec<u8>, data: Vec<u8>) -> Self {
+        TxSignature { sig_type: Self::SIG_TYPE_DILITHIUM3, pubkey, data }
     }
 }
 
@@ -117,7 +118,7 @@ impl Serialize for TxFlags {
 impl<'de> Deserialize<'de> for TxFlags {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let bits = u8::deserialize(d)?;
-        Ok(TxFlags::from_bits_truncate(bits))
+        TxFlags::from_bits(bits).ok_or_else(|| serde::de::Error::custom("unknown transaction flags"))
     }
 }
 
@@ -146,7 +147,7 @@ pub struct Transaction {
     pub lock_time: u32,
     /// Explicit fee declared by the sender (in satoshis).
     pub fee: u64,
-    /// One Dilithium3 signature per unique input key.
+    /// Witnesses: exactly one per input, in input order.  Empty for coinbase.
     pub signatures: Vec<TxSignature>,
     /// Present only for coinbase transactions.
     pub coinbase_data: Option<CoinbaseData>,
@@ -201,7 +202,37 @@ impl Transaction {
         Hash256::digest(&body)
     }
 
-    /// The bytes that signers commit to (no signatures).
+    /// Hash of the whole transaction, witnesses and coinbase message included.
+    /// This is what the block's Merkle root commits to, so no part of a block
+    /// can be altered without changing its hash.
+    pub fn wtxid(&self) -> Hash256 {
+        let mut h = blake3::Hasher::new_derive_key("ADEL wtxid v1");
+        h.update(&self.signing_bytes());
+        h.update(&(self.signatures.len() as u64).to_le_bytes());
+        for s in &self.signatures {
+            h.update(&s.sig_type.to_le_bytes());
+            h.update(&(s.pubkey.len() as u64).to_le_bytes());
+            h.update(&s.pubkey);
+            h.update(&(s.data.len() as u64).to_le_bytes());
+            h.update(&s.data);
+        }
+        if let Some(cd) = &self.coinbase_data {
+            h.update(&(cd.message.len() as u64).to_le_bytes());
+            h.update(&cd.message);
+        }
+        Hash256(*h.finalize().as_bytes())
+    }
+
+    /// The message a signer signs.  Binding the chain id stops a signature
+    /// made on one network from being replayed on another.
+    pub fn sighash(&self, chain_id: u32) -> [u8; 32] {
+        let mut h = blake3::Hasher::new_derive_key("ADEL tx sighash v1");
+        h.update(&chain_id.to_le_bytes());
+        h.update(&self.signing_bytes());
+        *h.finalize().as_bytes()
+    }
+
+    /// Canonical encoding of the transaction body (no witnesses).
     ///
     /// For coinbase transactions the block height from `coinbase_data` is
     /// appended so that every coinbase at a different height produces a unique
@@ -211,7 +242,7 @@ impl Transaction {
         buf.push(self.version);
         buf.push(self.flags.bits());
         // inputs
-        buf.extend_from_slice(&(self.inputs.len() as u16).to_le_bytes());
+        buf.extend_from_slice(&(self.inputs.len() as u32).to_le_bytes());
         for inp in &self.inputs {
             buf.extend_from_slice(&inp.prev_tx_hash.0);
             buf.extend_from_slice(&inp.prev_output_idx.to_le_bytes());
@@ -220,7 +251,7 @@ impl Transaction {
             buf.push(inp.reserved);
         }
         // outputs
-        buf.extend_from_slice(&(self.outputs.len() as u16).to_le_bytes());
+        buf.extend_from_slice(&(self.outputs.len() as u32).to_le_bytes());
         for out in &self.outputs {
             buf.extend_from_slice(&out.amount.to_le_bytes());
             buf.extend_from_slice(&out.recipient_hash);
@@ -241,7 +272,8 @@ impl Transaction {
 
     /// Amount burned (30% of fee, floored).
     pub fn fee_burned(&self) -> u64 {
-        self.fee * FEE_BURN_PERCENT / 100
+        // u128 so a hostile `fee` cannot overflow; the result is <= fee.
+        (self.fee as u128 * FEE_BURN_PERCENT as u128 / 100) as u64
     }
 
     /// Amount paid to the miner/validator (70% of fee).
@@ -255,46 +287,41 @@ impl Transaction {
         self.flags.contains(TxFlags::COINBASE)
     }
 
-    pub fn validate_structure(&self) -> BgdResult<()> {
+    pub fn validate_structure(&self) -> AdelResult<()> {
         if !self.is_coinbase() {
             if self.inputs.is_empty() {
-                return Err(BgdError::EmptyInputs);
+                return Err(AdelError::EmptyInputs);
             }
             if self.fee < MIN_TX_FEE {
-                return Err(BgdError::FeeTooLow { got: self.fee, min: MIN_TX_FEE });
+                return Err(AdelError::FeeTooLow { got: self.fee, min: MIN_TX_FEE });
             }
         }
         if self.outputs.is_empty() {
-            return Err(BgdError::EmptyOutputs);
+            return Err(AdelError::EmptyOutputs);
         }
         // Check for output overflow
         let total: Option<u64> = self
             .outputs
             .iter()
             .try_fold(0u64, |acc, o| acc.checked_add(o.amount));
-        total.ok_or(BgdError::OutputOverflow)?;
+        total.ok_or(AdelError::OutputOverflow)?;
         Ok(())
     }
 
-    /// Approximate wire size in bytes (useful for fee-rate estimation).
+    /// Serialized (bincode) size in bytes, witnesses included.
     pub fn approx_size(&self) -> usize {
-        // fixed overhead
-        let mut size = 1 + 1 + 2 + 2 + 4 + 8 + 2; // version+flags+in_len+out_len+locktime+fee+sig_len
-        size += self.inputs.len() * TxInput::WIRE_SIZE;
-        size += self.outputs.len() * TxOutput::WIRE_SIZE;
-        size += self.signatures.len() * TxSignature::WIRE_SIZE;
-        size
+        bincode::serialized_size(self).map_or(usize::MAX, |n| n as usize)
     }
 
-    /// Alias for `approx_size` — the approximate wire size in bytes.
+    /// Alias for `approx_size`.
     pub fn wire_size(&self) -> usize {
         self.approx_size()
     }
 
-    /// Satoshis per byte (fee rate), used for mempool ordering.
+    /// Fee rate in satoshis per 1,000 bytes, used for mempool ordering.
     pub fn fee_rate(&self) -> u64 {
-        let size = self.approx_size().max(1) as u64;
-        self.fee / size
+        let size = self.approx_size().max(1) as u128;
+        u64::try_from(self.fee as u128 * 1_000 / size).unwrap_or(u64::MAX)
     }
 }
 
@@ -334,6 +361,6 @@ mod tests {
             signatures: vec![],
             coinbase_data: None,
         };
-        assert!(matches!(tx.validate_structure(), Err(BgdError::EmptyOutputs)));
+        assert!(matches!(tx.validate_structure(), Err(AdelError::EmptyOutputs)));
     }
 }

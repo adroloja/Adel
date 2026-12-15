@@ -4,9 +4,8 @@
 //! (nonce already embedded) so that every new node can bootstrap without
 //! performing PoW for block 0.
 
-use bgd_core::{
+use adel_core::{
     block::{Block, BlockHeader},
-    merkle::compute_merkle_root,
     params::{genesis_difficulty_target, INITIAL_BLOCK_REWARD},
     transaction::{CoinbaseData, Transaction, TxFlags, TxInput, TxOutput},
 };
@@ -18,15 +17,20 @@ pub const GENESIS_TIMESTAMP_MS: u64 = 1_742_169_600_000;
 pub const GENESIS_MESSAGE: &[u8] =
     b"Adel Genesis Block - Post-Quantum Sound Money";
 
-/// Build the genesis block for mainnet (or testnet when `testnet = true`).
+/// The testnet genesis differs, so the two chains share no block.
+pub const TESTNET_GENESIS_MESSAGE: &[u8] = b"Adel Testnet Genesis 2";
+
+/// Build the genesis block of mainnet, or of testnet when `testnet` is true.
 ///
 /// `miner_hash` is the 20-byte recipient address for the genesis coinbase
 /// reward.  Pass `[0u8; 20]` to send the reward to the burn address.
 ///
-/// The returned block has `nonce = 0` because genesis difficulty is
-/// `U256::MAX >> 30`, which nearly every nonce satisfies immediately.
-pub fn build_genesis(miner_hash: [u8; 20], timestamp_ms: Option<u64>) -> Block {
-    let ts = timestamp_ms.unwrap_or(GENESIS_TIMESTAMP_MS);
+/// The returned block has `nonce = 0`: genesis is hard-coded, not mined, and
+/// its PoW is never validated.  Its `difficulty_target` sets the initial
+/// difficulty for block 1 onwards (see `genesis_difficulty_target`).
+pub fn build_genesis(miner_hash: [u8; 20], testnet: bool) -> Block {
+    let ts = GENESIS_TIMESTAMP_MS;
+    let message = if testnet { TESTNET_GENESIS_MESSAGE } else { GENESIS_MESSAGE };
 
     // Build the genesis coinbase transaction.
     let coinbase = Transaction {
@@ -39,16 +43,16 @@ pub fn build_genesis(miner_hash: [u8; 20], timestamp_ms: Option<u64>) -> Block {
         signatures:    vec![],
         coinbase_data: Some(CoinbaseData {
             height:  0,
-            message: GENESIS_MESSAGE.to_vec(),
+            message: message.to_vec(),
         }),
     };
 
     // Merkle root from the single coinbase transaction.
-    let merkle_root = compute_merkle_root(&[coinbase.txid()]);
+    let merkle_root = Block::merkle_root_of(std::slice::from_ref(&coinbase));
 
     let header = BlockHeader::new_pow(
         [0u8; 32],              // prev_hash = ZERO (genesis has no predecessor)
-        merkle_root.0,
+        merkle_root,
         ts,
         0,                      // height = 0
         genesis_difficulty_target(),
@@ -66,7 +70,7 @@ pub fn print_genesis_info(block: &Block) {
     let hash = block.hash();
     let cb = block.coinbase().unwrap();
     let reward_sat = cb.outputs.iter().map(|o| o.amount).sum::<u64>();
-    let reward_adl = reward_sat as f64 / 1e8;
+    let reward_adel = reward_sat as f64 / 1e8;
     let msg = block
         .transactions[0]
         .coinbase_data
@@ -78,7 +82,7 @@ pub fn print_genesis_info(block: &Block) {
     println!("  Hash:      {}", hex::encode(hash));
     println!("  Timestamp: {}", block.header.timestamp);
     println!("  Height:    {}", block.header.height);
-    println!("  Reward:    {:.8} ADL", reward_adl);
+    println!("  Reward:    {:.8} ADEL", reward_adel);
     println!("  Message:   {}", msg);
     println!("  Txs:       {}", block.transactions.len());
 }

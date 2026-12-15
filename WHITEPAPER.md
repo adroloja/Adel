@@ -1,4 +1,4 @@
-# BITGOLD (BTG) — White Paper
+# ADEL — White Paper
 
 **Version 1.0 — March 2026**
 
@@ -46,9 +46,9 @@ And where, at last, financial freedom ceases to be a promise… and becomes a re
 
 ## Abstract
 
-BITGOLD (BTG) is a Layer-1 cryptocurrency designed to be a long-term store of value in a world increasingly threatened by quantum computing advances. Unlike existing cryptocurrencies that rely on elliptic curve cryptography (ECDSA, Ed25519) — algorithms that will become breakable once large-scale quantum computers exist — BITGOLD uses **CRYSTALS-Dilithium3** (FIPS 204, ML-DSA-65) for every signature from the very first block. No migration, no upgrade path needed: BITGOLD is quantum-resistant at genesis.
+ADEL is a Layer-1 cryptocurrency designed to be a long-term store of value in a world increasingly threatened by quantum computing advances. Unlike existing cryptocurrencies that rely on elliptic curve cryptography (ECDSA, Ed25519) — algorithms that will become breakable once large-scale quantum computers exist — ADEL uses **CRYSTALS-Dilithium3** (FIPS 204, ML-DSA-65) for every signature from the very first block. No migration, no upgrade path needed: ADEL is quantum-resistant at genesis.
 
-Beyond cryptographic security, BITGOLD introduces a dual-phase economic model: a **Proof-of-Work** mining phase that distributes coins fairly over time, followed by an automatic, deterministic transition to **Proof-of-Stake** once all coins have been mined. This design preserves the fairness and decentralization properties of Bitcoin's emission model while providing long-term network security through validator staking without ongoing inflation.
+Beyond cryptographic security, ADEL introduces a dual-phase economic model: a **Proof-of-Work** mining phase that distributes coins fairly over time, followed by an automatic, deterministic transition to **Proof-of-Stake** once all coins have been mined. This design preserves the fairness and decentralization properties of Bitcoin's emission model while providing long-term network security through validator staking without ongoing inflation.
 
 ---
 
@@ -79,7 +79,7 @@ Since Bitcoin's introduction in 2008, blockchain technology has demonstrated tha
 
 The National Institute of Standards and Technology (NIST) finalized its first post-quantum cryptography standards in 2024 (FIPS 203, 204, 205). These standards represent years of global cryptographic research and mark a clear inflection point: the transition to post-quantum cryptography is no longer a theoretical future concern — it is an engineering requirement for any system designed to last decades.
 
-BITGOLD was designed with a single foundational principle: **build it right from the start**. Rather than designing a system today that will need a painful, consensus-breaking migration to post-quantum cryptography in the future, BITGOLD uses NIST-standardized post-quantum algorithms for every cryptographic operation from block zero.
+ADEL was designed with a single foundational principle: **build it right from the start**. Rather than designing a system today that will need a painful, consensus-breaking migration to post-quantum cryptography in the future, ADEL uses NIST-standardized post-quantum algorithms for every cryptographic operation from block zero.
 
 ---
 
@@ -96,8 +96,8 @@ Shor's algorithm, running on a sufficiently large quantum computer, can solve EC
 | ECDSA (Bitcoin) | 128-bit | **0-bit** (broken by Shor's) |
 | Ed25519 (Solana, etc.) | 128-bit | **0-bit** (broken by Shor's) |
 | RSA-2048 | 112-bit | **0-bit** (broken by Shor's) |
-| **Dilithium3 (BITGOLD)** | 128-bit | **~128-bit** (NIST Level 3) |
-| **BLAKE3 (BITGOLD)** | 256-bit | **~128-bit** (Grover's reduction) |
+| **Dilithium3 (ADEL)** | 128-bit | **~128-bit** (NIST Level 3) |
+| **BLAKE3 (ADEL)** | 256-bit | **~128-bit** (Grover's reduction) |
 
 ### 2.2 Timeline
 
@@ -105,9 +105,9 @@ While large-scale quantum computers capable of breaking ECDSA do not exist today
 
 For a monetary system designed to store value across generations, this timeline demands that quantum resistance be implemented **before** the threat materializes, not after.
 
-### 2.3 BITGOLD's Approach
+### 2.3 ADEL's Approach
 
-BITGOLD adopts the NIST-standardized **ML-DSA-65 (Dilithium3)** for all digital signatures. This algorithm:
+ADEL adopts the NIST-standardized **ML-DSA-65 (Dilithium3)** for all digital signatures. This algorithm:
 - Is based on the hardness of lattice problems (Module Learning With Errors — MLWE)
 - Provides NIST Security Level 3 (~128-bit post-quantum security)
 - Was standardized in FIPS 204 (August 2024)
@@ -119,22 +119,22 @@ There is no legacy fallback. No elliptic curve keys are accepted anywhere in the
 
 ## 3. Protocol Overview
 
-BITGOLD operates in two distinct phases separated by a single deterministic event: the exhaustion of the 21,000,000 BTG supply.
+ADEL operates in two distinct phases separated by a single deterministic event: the end of emission at block 8,409,600 (~8 years), when all 17,000,000 ADEL have been mined.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                         BITGOLD LIFECYCLE                           │
+│                         ADEL LIFECYCLE                           │
 ├───────────────────────────┬─────────────────────────────────────────┤
 │   PHASE 1 — Proof of Work │   PHASE 2 — Proof of Stake             │
 │                           │                                         │
 │   Block 0                 │   Block N+1                             │
 │   ↓                       │   ↓                                     │
-│   50 BTG reward/block     │   No new coins minted                   │
-│   Halves every 210,000    │   Validators earn 70% of fees           │
+│   4.3125 ADEL reward/block │   No new coins minted                   │
+│   Halves every ~2 years   │   Validators earn 70% of fees           │
 │   RandomX CPU mining      │   30% of fees burned permanently        │
 │   ↓                       │   BFT finality every 5 blocks           │
 │   Block N (last PoW)      │   Stake-weighted validator selection    │
-│   supply = 21,000,000 BTG │                                         │
+│   supply = 17,000,000 ADEL │                                         │
 └───────────────────────────┴─────────────────────────────────────────┘
 ```
 
@@ -151,7 +151,7 @@ Both phases share the same:
 
 ### 4.1 Digital Signatures — CRYSTALS-Dilithium3
 
-All transaction signing in BITGOLD uses **CRYSTALS-Dilithium3**, standardized by NIST as **FIPS 204 (ML-DSA-65)** in August 2024.
+All transaction signing in ADEL uses **CRYSTALS-Dilithium3**, standardized by NIST as **FIPS 204 (ML-DSA-65)** in August 2024.
 
 **Security foundation:** Dilithium3 is based on the hardness of the **Module Learning With Errors (MLWE)** problem. No polynomial-time algorithm exists for MLWE on either classical or quantum computers.
 
@@ -163,11 +163,11 @@ Signature size   : 3,309 bytes
 Security level   : NIST Level 3 (~128-bit post-quantum)
 ```
 
-The trade-off compared to ECDSA is signature size: Dilithium3 signatures are ~46× larger than Ed25519 (64 bytes). BITGOLD accounts for this with a 10 MiB block size, providing practical throughput of ~60 transactions per second.
+The trade-off compared to ECDSA is signature size: Dilithium3 signatures are ~46× larger than Ed25519 (64 bytes). ADEL accounts for this with a 2 MiB block size, providing practical throughput of ~12 transactions per second.
 
 ### 4.2 Hashing — BLAKE3
 
-All hashing in BITGOLD uses **BLAKE3**:
+All hashing in ADEL uses **BLAKE3**:
 - Block hashes
 - Transaction IDs (TxID)
 - Address derivation
@@ -186,10 +186,10 @@ BLAKE3 offers:
 2. addr_hash = BLAKE3(pk)[0..20]         — 20 bytes
 3. payload   = version_byte || addr_hash — 21 bytes
 4. checksum  = BLAKE3(BLAKE3(payload))[0..4]
-5. address   = Bech32m("btg", payload || checksum)
+5. address   = Bech32m("adel", payload || checksum)
 ```
 
-Mainnet addresses start with `btg1` and are approximately 45 characters long. The address commits to the public key hash but does not expose the public key itself — the public key is only revealed when a transaction is signed and broadcast.
+Mainnet addresses start with `adel1` and are approximately 45 characters long. The address commits to the public key hash but does not expose the public key itself — the public key is only revealed when a transaction is signed and broadcast.
 
 ---
 
@@ -197,7 +197,7 @@ Mainnet addresses start with `btg1` and are approximately 45 characters long. Th
 
 ### 5.1 RandomX — CPU-Optimized Mining
 
-BITGOLD uses **RandomX** as its Proof-of-Work algorithm. RandomX was designed to be:
+ADEL uses **RandomX** as its Proof-of-Work algorithm. RandomX was designed to be:
 - **Efficient on CPUs:** uses random program execution, cache-intensive operations, and floating-point instructions that CPUs handle natively
 - **Inefficient on ASICs:** the random program generation prevents specialized hardware from gaining a large advantage
 - **Inefficient on GPUs:** heavy cache requirements (256 MiB dataset) do not map well to GPU memory architecture
@@ -210,61 +210,64 @@ This design keeps mining accessible to individuals with commodity hardware — l
 1. Miner pulls pending transactions from the mempool
 2. Constructs Merkle root from selected transactions
 3. Builds a block header candidate
-4. Iterates nonces: hash = BLAKE3(header || nonce)
-5. If hash ≤ difficulty_target: valid block → broadcast
+4. Iterates nonces: pow = RandomX(seed_block_hash, header || nonce)
+5. If pow ≤ difficulty_target: valid block → broadcast
 ```
 
 **Block parameters:**
 ```
 Target block time    : 30 seconds
-Max block size       : 10 MiB
+Max block size       : 2 MiB
 Max transactions     : 150,000 (theoretical)
-Practical TPS        : ~60 (limited by Dilithium3 signature size)
+Practical TPS        : ~12 (limited by Dilithium3 signature size)
 Coinbase maturity    : 20 confirmations
 ```
 
 ### 5.3 Difficulty Adjustment
 
-To maintain a consistent 30-second block time regardless of network hashrate, BITGOLD adjusts mining difficulty every **144 blocks** (~72 minutes):
+To maintain a consistent 30-second block time regardless of network hashrate, ADEL adjusts mining difficulty every **144 blocks** (~72 minutes):
 
 ```
-actual_time   = timestamp[N] - timestamp[N - 144]
+actual_time   = timestamp[N-1] - timestamp[N-145]
 expected_time = 144 × 30,000 ms = 4,320,000 ms
-ratio         = actual_time / expected_time
-ratio         = clamp(ratio, 0.25, 4.0)
-new_target    = old_target × ratio
+actual_time   = clamp(actual_time, expected_time / 4, expected_time × 4)
+new_target    = old_target / expected_time × actual_time     (integer math)
 ```
+
+The target is a consensus rule: every node derives it from chain history and rejects blocks that declare any other value. Block timestamps must exceed the median of the previous 11 blocks and may be at most 10 minutes ahead of local time, which bounds timestamp manipulation of the adjustment.
 
 The ×4 / ×0.25 clamp prevents extreme oscillations during periods of rapid hashrate changes — important during the network's bootstrap phase.
 
 ### 5.4 Block Reward Schedule
 
 ```
-Blocks 0 – 209,999       :  50.00000000 BTG
-Blocks 210,000 – 419,999 :  25.00000000 BTG
-Blocks 420,000 – 629,999 :  12.50000000 BTG
-Blocks 630,000 – 839,999 :   6.25000000 BTG
-...
-After 64 halvings        :   0 BTG (supply cap reached)
+Blocks 0         – 2,102,399 :  4.31253168 ADEL   (years 0–2)
+Blocks 2,102,400 – 4,204,799 :  2.15626584 ADEL   (years 2–4)
+Blocks 4,204,800 – 6,307,199 :  1.07813292 ADEL   (years 4–6)
+Blocks 6,307,200 – 8,409,599 :  0.53906646 ADEL   (years 6–8)
+Block  8,409,599             :  + 0.11744 ADEL rounding bonus
+Blocks 8,409,600 →           :  0 ADEL (17,000,000 ADEL fully emitted)
 ```
 
-Formula: `reward(h) = floor(50 × 10^8 / 2^(h / 210,000))` satoshis
+Formula: `reward(h) = 431,253,168 >> (h / 2,102,400)` satoshis for `h < 8,409,600`, else 0
 
-At one block every 30 seconds, each halving epoch takes approximately **6.5 years**. The full emission schedule spans roughly **420 years** across 64 halvings — ensuring a long, gradual distribution.
+At one block every 30 seconds (2,880 blocks/day), each halving era lasts exactly **730 days (~2 years)**. Emission is split into **4 eras** and ends after **~8 years** — long enough for broad, fair CPU-mined distribution, short enough that the network reaches its final, fixed supply and its PoS phase within a predictable horizon. The initial reward is chosen so that total emission is exactly 17,000,000 ADEL; a 0.11744 ADEL rounding remainder is paid in the last emission block.
 
 ---
 
 ## 6. Automatic PoW → PoS Transition
 
-One of BITGOLD's most distinctive design decisions is its **fully automatic, code-enforced transition** from Proof-of-Work to Proof-of-Stake. No governance vote, no hard fork, no human coordination is required.
+One of ADEL's most distinctive design decisions is its **fully automatic, code-enforced transition** from Proof-of-Work to Proof-of-Stake. No governance vote, no hard fork, no human coordination is required.
 
 ### 6.1 Trigger Condition
 
 The transition is triggered when:
 
 ```
-total_supply_mined >= 21,000,000 × 10^8 satoshis
+height >= EMISSION_END_HEIGHT (8,409,600)   // block subsidy is 0 from here on
 ```
+
+The trigger is height-based rather than supply-based because the on-chain "supply mined" counter also includes fees claimed by miners.
 
 This is a deterministic, on-chain condition verified by every node independently.
 
@@ -278,8 +281,8 @@ Block N+1   : includes a special TRANSITION_SIGNAL transaction
               signals the start of the validator registration window
 
 Blocks N+2 to N+101 : validator registration window (100 blocks)
-              → existing BTG holders send STAKE_REGISTER transactions
-              → requires ≥100 validators with ≥1,000 BTG each
+              → existing ADEL holders send STAKE_REGISTER transactions
+              → requires ≥100 validators with ≥1,000 ADEL each
               → if not enough validators register, window extends 100 blocks
 
 Block N+102 : first PoS block
@@ -289,7 +292,7 @@ Block N+102 : first PoS block
 
 ### 6.3 Why This Design
 
-The automatic transition solves a fundamental problem in proof-of-work networks: as block rewards diminish over time, miner incentives decrease and the network becomes vulnerable to hashrate attacks. BITGOLD resolves this by switching the security mechanism entirely — from energy expenditure to economic stake — at precisely the moment when the emission model makes PoW unsustainable.
+The automatic transition solves a fundamental problem in proof-of-work networks: as block rewards diminish over time, miner incentives decrease and the network becomes vulnerable to hashrate attacks. ADEL resolves this by switching the security mechanism entirely — from energy expenditure to economic stake — at precisely the moment when the emission model makes PoW unsustainable.
 
 ---
 
@@ -300,7 +303,7 @@ The automatic transition solves a fundamental problem in proof-of-work networks:
 To participate as a validator in Phase 2:
 
 ```
-Minimum stake         : 1,000 BTG (100,000,000,000 satoshis)
+Minimum stake         : 1,000 ADEL (100,000,000,000 satoshis)
 Maximum validators    : 1,024
 Epoch length          : 7,200 blocks (~60 hours)
 Unstaking period      : 14,400 blocks (~5 days)
@@ -332,7 +335,7 @@ Slashed stake is sent to the burn address — it does not go to the reporter or 
 
 ### 7.4 PoS Rewards
 
-No new BTG is minted in Phase 2. Validators earn from transaction fees:
+No new ADEL is minted in Phase 2. Validators earn from transaction fees:
 
 ```
 fee_total      = sum of fees in block
@@ -343,7 +346,7 @@ Each validator receives:
   reward_i = validator_pool × (stake_i / total_stake)
 ```
 
-This model is **strictly non-inflationary**: the total BTG supply can only decrease in Phase 2, as every transaction burns 30% of its fee.
+This model is **strictly non-inflationary**: the total ADEL supply can only decrease in Phase 2, as every transaction burns 30% of its fee.
 
 ---
 
@@ -353,7 +356,7 @@ This model is **strictly non-inflationary**: the total BTG supply can only decre
 
 Proof-of-Work chains have **probabilistic finality**: a transaction is "confirmed" once enough blocks are built on top of it, making a reorganization statistically unlikely. But they are never mathematically final — a sufficiently powerful attacker can always rewrite recent history.
 
-BITGOLD adds a **deterministic finality layer** through a simplified BFT (Byzantine Fault Tolerant) consensus protocol, active in both Phase 1 and Phase 2.
+ADEL adds a **deterministic finality layer** through a simplified BFT (Byzantine Fault Tolerant) consensus protocol, active in both Phase 1 and Phase 2.
 
 ### 8.2 BFT Checkpoint Protocol
 
@@ -368,7 +371,7 @@ Round phases (each with a 5-second timeout):
 4. COMMIT    — upon receiving ≥⌈2/3 × N⌉ precommits, checkpoint is FINAL
 ```
 
-A finalized checkpoint **cannot be reverted**, even by a miner with 51% of hashrate. The attacker would also need to control ≥1/3 of staked BTG to prevent a BFT quorum.
+A finalized checkpoint **cannot be reverted**, even by a miner with 51% of hashrate. The attacker would also need to control ≥1/3 of staked ADEL to prevent a BFT quorum.
 
 ### 8.3 Finality Parameters
 
@@ -391,26 +394,26 @@ The BFT layer provides **liveness** and **safety** under the standard BFT assump
 ### 9.1 Supply
 
 ```
-Maximum supply    : 21,000,000 BTG (hard cap, enforced in code)
-Smallest unit     : 1 satoshi = 0.00000001 BTG
-Genesis reward    : 50 BTG per block
-Halving interval  : every 210,000 blocks
+Maximum supply    : 17,000,000 ADEL (hard cap, enforced in code)
+Smallest unit     : 1 satoshi = 0.00000001 ADEL
+Genesis reward    : 4.31253168 ADEL per block
+Halving interval  : every 2,102,400 blocks (~2 years)
+Emission ends     : block 8,409,600 (~8 years)
 ```
 
-The 21M hard cap is enforced at the protocol level. No governance mechanism can increase it. No pre-mine, no founder allocation, no ICO tokens exist in the protocol itself.
+The 17M hard cap is enforced at the protocol level. No governance mechanism can increase it. No pre-mine, no founder allocation, no ICO tokens exist in the protocol itself.
 
 ### 9.2 Emission Curve
 
-| Year | Approx Block | Reward | % of Supply Mined |
+| Year | Block | Reward | % of Supply Mined |
 |---|---|---|---|
-| 0 | 0 | 50 BTG | 0% |
-| 6.5 | 210,000 | 25 BTG | 50% |
-| 13 | 420,000 | 12.5 BTG | 75% |
-| 20 | 630,000 | 6.25 BTG | 87.5% |
-| 26 | 840,000 | 3.125 BTG | 93.75% |
-| ... | ... | ... | ... |
+| 0 | 0 | 4.31253168 ADEL | 0% |
+| 2 | 2,102,400 | 2.15626584 ADEL | 53.3% |
+| 4 | 4,204,800 | 1.07813292 ADEL | 80.0% |
+| 6 | 6,307,200 | 0.53906646 ADEL | 93.3% |
+| 8 | 8,409,600 | 0 ADEL | 100% |
 
-~50% of all BTG is mined in the first 6.5 years. ~99% is mined within the first ~60 years.
+~53% of all ADEL is mined in the first 2 years, ~80% in 4 years, and 100% after 8 years.
 
 ### 9.3 Fee Burn Mechanism
 
@@ -418,14 +421,14 @@ Every transaction includes an explicit fee. 30% of that fee is sent permanently 
 
 **Phase 1 (PoW):** fee burn is deflationary on top of the emission. Net effect is slightly below the theoretical maximum emission.
 
-**Phase 2 (PoS):** no new supply. Every transaction reduces the total supply. BITGOLD becomes a **strictly deflationary asset** once mining ends.
+**Phase 2 (PoS):** no new supply. Every transaction reduces the total supply. ADEL becomes a **strictly deflationary asset** once mining ends.
 
-This mechanism creates a natural alignment between network usage and value: higher transaction volume → more BTG burned → reduced supply → upward price pressure.
+This mechanism creates a natural alignment between network usage and value: higher transaction volume → more ADEL burned → reduced supply → upward price pressure.
 
 ### 9.4 Miner Economics
 
 Miners earn:
-1. **Block reward:** the primary income source during Phase 1 (50 BTG, halving every ~6.5 years)
+1. **Block reward:** the primary income source during Phase 1 (4.3125 ADEL, halving every ~2 years, ending at ~8 years)
 2. **Transaction fees (70%):** secondary income that grows with network usage
 
 The block reward is designed to be significant enough to attract miners during bootstrap, while the fee structure ensures long-term miner viability even as the block reward decreases.
@@ -436,7 +439,7 @@ The block reward is designed to be significant enough to attract miners during b
 
 ### 10.1 P2P Layer
 
-BITGOLD uses **libp2p**, the same networking library used by Ethereum, IPFS, and Polkadot.
+ADEL uses **libp2p**, the same networking library used by Ethereum, IPFS, and Polkadot.
 
 ```
 Transport     : TCP with Noise protocol encryption
@@ -466,7 +469,7 @@ New nodes joining the network use a request-response sync protocol:
 
 ### 10.4 Bootstrap Nodes
 
-BITGOLD maintains permanent bootstrap nodes to ensure new nodes can always find the network. Bootstrap node addresses are hardcoded in the binary but can be overridden via configuration.
+ADEL maintains permanent bootstrap nodes to ensure new nodes can always find the network. Bootstrap node addresses are hardcoded in the binary but can be overridden via configuration.
 
 ---
 
@@ -474,7 +477,7 @@ BITGOLD maintains permanent bootstrap nodes to ensure new nodes can always find 
 
 ### 11.1 UTXO Model
 
-BITGOLD uses the **Unspent Transaction Output (UTXO)** model, the same as Bitcoin. Each transaction consumes existing UTXOs as inputs and creates new UTXOs as outputs.
+ADEL uses the **Unspent Transaction Output (UTXO)** model, the same as Bitcoin. Each transaction consumes existing UTXOs as inputs and creates new UTXOs as outputs.
 
 Advantages over the account model:
 - **Privacy:** each transaction can use a fresh address
@@ -506,7 +509,7 @@ Replace-By-Fee  : allowed if new_fee > old_fee × 1.10
 
 ### 11.4 Transaction Fees
 
-Fees are explicit and declared by the sender. There is no implicit fee calculation. The minimum fee is **1 satoshi** — the smallest possible unit — making BITGOLD extremely accessible for microtransactions.
+Fees are explicit and declared by the sender. There is no implicit fee calculation. The minimum fee is **1 satoshi** — the smallest possible unit — making ADEL extremely accessible for microtransactions.
 
 ---
 
@@ -514,19 +517,19 @@ Fees are explicit and declared by the sender. There is no implicit fee calculati
 
 ### 12.1 51% Attack Resistance (Phase 1)
 
-During the PoW phase, an attacker controlling >50% of network hashrate could potentially rewrite recent blocks. BITGOLD mitigates this through:
+During the PoW phase, an attacker controlling >50% of network hashrate could potentially rewrite recent blocks. ADEL mitigates this through:
 
-1. **BFT finality:** even with 51% hashrate, blocks older than 5 blocks (2.5 min) are protected by BFT checkpoints. An attacker cannot revert finalized blocks without also controlling ≥1/3 of staked BTG.
+1. **BFT finality:** even with 51% hashrate, blocks older than 5 blocks (2.5 min) are protected by BFT checkpoints. An attacker cannot revert finalized blocks without also controlling ≥1/3 of staked ADEL.
 
 2. **RandomX:** ASIC resistance keeps mining distributed across many participants, making it expensive to accumulate 51% of hashrate.
 
 ### 12.2 Nothing-at-Stake (Phase 2)
 
-In naive PoS implementations, validators have no cost to vote on multiple chain forks ("nothing at stake"). BITGOLD's slashing mechanism directly addresses this: any validator caught signing conflicting blocks loses 10% of their stake permanently. This creates a strong economic disincentive against equivocation.
+In naive PoS implementations, validators have no cost to vote on multiple chain forks ("nothing at stake"). ADEL's slashing mechanism directly addresses this: any validator caught signing conflicting blocks loses 10% of their stake permanently. This creates a strong economic disincentive against equivocation.
 
 ### 12.3 Long-Range Attacks (Phase 2)
 
-An attacker who obtains old validator private keys could attempt to rewrite history from a point when those keys held stake. BITGOLD's BFT checkpoints provide **weak subjectivity** protection: checkpoints older than the unstaking period (5 days) are considered final by all nodes, making long-range rewrites practically impossible.
+An attacker who obtains old validator private keys could attempt to rewrite history from a point when those keys held stake. ADEL's BFT checkpoints provide **weak subjectivity** protection: checkpoints older than the unstaking period (5 days) are considered final by all nodes, making long-range rewrites practically impossible.
 
 ### 12.4 Quantum Attacks
 
@@ -546,11 +549,11 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 
 ## 13. Comparison with Existing Cryptocurrencies
 
-| Property | Bitcoin | Ethereum | Solana | **BITGOLD** |
+| Property | Bitcoin | Ethereum | Solana | **ADEL** |
 |---|---|---|---|---|
 | Quantum-resistant signatures | No (ECDSA) | No (ECDSA) | No (Ed25519) | **Yes (Dilithium3)** |
 | Post-quantum from genesis | No | No | No | **Yes** |
-| Hard supply cap | 21M BTC | No (issuance ongoing) | No | **21M BTG** |
+| Hard supply cap | 21M BTC | No (issuance ongoing) | No | **17M ADEL** |
 | PoW algorithm | SHA-256 (ASIC) | Ethash (was GPU) | — | **RandomX (CPU)** |
 | Consensus | PoW only | PoS (post-Merge) | PoH + PoS | **PoW → PoS** |
 | Finality | Probabilistic | ~12 min | ~400ms (optimistic) | **~2.5 min (BFT)** |
@@ -607,7 +610,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 
 ## 15. Conclusion
 
-BITGOLD represents a deliberate architectural choice: build a cryptocurrency that will remain secure not just today, but in the post-quantum era. By adopting NIST-standardized post-quantum cryptography at genesis, BITGOLD avoids the disruptive protocol migrations that Bitcoin, Ethereum, and other major cryptocurrencies will inevitably face.
+ADEL represents a deliberate architectural choice: build a cryptocurrency that will remain secure not just today, but in the post-quantum era. By adopting NIST-standardized post-quantum cryptography at genesis, ADEL avoids the disruptive protocol migrations that Bitcoin, Ethereum, and other major cryptocurrencies will inevitably face.
 
 The combination of:
 - **RandomX** for fair, CPU-accessible mining
@@ -618,7 +621,7 @@ The combination of:
 
 ...creates a monetary system designed to be sound, secure, and decentralized across the full lifecycle of the network — from the first mined block to a world where quantum computers are commonplace.
 
-The simplest summary: BITGOLD is what a cryptocurrency built today, with full knowledge of where cryptography is going, would look like.
+The simplest summary: ADEL is what a cryptocurrency built today, with full knowledge of where cryptography is going, would look like.
 
 ---
 
@@ -627,20 +630,23 @@ The simplest summary: BITGOLD is what a cryptocurrency built today, with full kn
 ### A. Protocol Constants
 
 ```
-MAX_SUPPLY                : 2,100,000,000,000,000 satoshis (21M BTG)
-INITIAL_BLOCK_REWARD      : 5,000,000,000 satoshis (50 BTG)
-HALVING_INTERVAL          : 210,000 blocks
+MAX_SUPPLY                : 1,700,000,000,000,000 satoshis (17M ADEL)
+INITIAL_BLOCK_REWARD      : 431,253,168 satoshis (4.31253168 ADEL)
+HALVING_INTERVAL          : 2,102,400 blocks (~2 years)
+EMISSION_ERAS             : 4
+EMISSION_END_HEIGHT       : 8,409,600 blocks (~8 years)
+FINAL_BLOCK_BONUS         : 11,744,000 satoshis
 TARGET_BLOCK_TIME_MS      : 30,000 ms
 DIFFICULTY_ADJUSTMENT_INTERVAL : 144 blocks
 DIFF_RATIO_MIN            : 0.25
 DIFF_RATIO_MAX            : 4.0
-MAX_BLOCK_SIZE            : 10,485,760 bytes (10 MiB)
+MAX_BLOCK_SIZE            : 2,097,152 bytes (2 MiB)
 MAX_TX_PER_BLOCK          : 150,000
 BFT_FINALITY_DEPTH        : 5 blocks
 BFT_PHASE_TIMEOUT_MS      : 5,000 ms
 BFT_QUORUM_NUMERATOR      : 2
 BFT_QUORUM_DENOMINATOR    : 3
-MIN_STAKE                 : 100,000,000,000 satoshis (1,000 BTG)
+MIN_STAKE                 : 100,000,000,000 satoshis (1,000 ADEL)
 MAX_VALIDATORS            : 1,024
 EPOCH_LENGTH              : 7,200 blocks
 UNSTAKING_PERIOD          : 14,400 blocks
@@ -655,10 +661,10 @@ FEE_BURN_PERCENT          : 30%
 DILITHIUM3_SIG_SIZE       : 3,309 bytes
 DILITHIUM3_PK_SIZE        : 1,952 bytes
 HASH_SIZE                 : 32 bytes
-CHAIN_ID_MAINNET          : 0x00425447
+CHAIN_ID_MAINNET          : 0x4144454C
 DEFAULT_P2P_PORT          : 30333
 DEFAULT_RPC_PORT          : 8332
-ADDR_HRP_MAINNET          : "btg"
+ADDR_HRP_MAINNET          : "adel"
 ```
 
 ### B. Dilithium3 Security Argument
@@ -677,7 +683,7 @@ BLAKE3 is a cryptographic hash function based on the BLAKE2s compression functio
 
 ### D. Address Collision Probability
 
-BITGOLD addresses are 20-byte (160-bit) hashes. For a network of N users, the probability of an address collision (birthday paradox) is approximately:
+ADEL addresses are 20-byte (160-bit) hashes. For a network of N users, the probability of an address collision (birthday paradox) is approximately:
 
 ```
 P(collision) ≈ N² / 2^161
@@ -706,6 +712,6 @@ block_hash = BLAKE3(
 
 ---
 
-*BITGOLD White Paper — Version 1.0 — March 2026*
+*ADEL White Paper — Version 1.0 — March 2026*
 
-*This document describes the BITGOLD protocol as implemented in v0.1.0. Protocol parameters may be updated in future versions via community consensus. The cryptographic specifications reference NIST FIPS 204 (ML-DSA / Dilithium) and the BLAKE3 specification.*
+*This document describes the ADEL protocol as implemented in v0.1.0. Protocol parameters may be updated in future versions via community consensus. The cryptographic specifications reference NIST FIPS 204 (ML-DSA / Dilithium) and the BLAKE3 specification.*

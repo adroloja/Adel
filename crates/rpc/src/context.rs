@@ -1,9 +1,10 @@
 //! Shared node state passed to every RPC handler.
 
 use std::sync::{Arc, atomic::AtomicU64};
-use bgd_mempool::Mempool;
-use bgd_network::SwarmManager;
-use bgd_storage::ChainStore;
+use adel_core::Block;
+use adel_mempool::Mempool;
+use adel_network::SwarmManager;
+use adel_storage::ChainStore;
 
 /// Everything an RPC handler may need from the running node.
 ///
@@ -20,6 +21,15 @@ pub struct NodeContext {
     pub peer_count: Arc<AtomicU64>,
     /// Optional Bearer token required in the `Authorization` header.
     pub auth_token: Option<String>,
+    /// Where to report tip changes caused by `submitblock`, so the node can
+    /// update the mempool and miner and relay the blocks.
+    pub tip_changes: Option<tokio::sync::mpsc::Sender<TipChange>>,
+}
+
+/// Blocks that joined and left the active chain, oldest first.
+pub struct TipChange {
+    pub connected: Vec<Block>,
+    pub disconnected: Vec<Block>,
 }
 
 impl NodeContext {
@@ -32,6 +42,7 @@ impl NodeContext {
             hashrate:   Arc::new(AtomicU64::new(0)),
             peer_count: Arc::new(AtomicU64::new(0)),
             auth_token: None,
+            tip_changes: None,
         }
     }
 }

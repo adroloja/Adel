@@ -15,11 +15,11 @@
 //! the same height.  This is the most severe form of misbehaviour because
 //! it directly attacks finality guarantees.
 
-use bgd_core::{BftSignature, BftVoteType, Hash256};
+use adel_core::{BftSignature, BftVoteType, Hash256};
 use tracing::warn;
 
 use super::staking::{ValidatorSet, ValidatorStatus};
-use bgd_core::params::{DOWNTIME_THRESHOLD, SLASH_DOUBLE_SIGN_PCT, SLASH_DOWNTIME_PCT};
+use adel_core::params::{DOWNTIME_THRESHOLD, SLASH_DOUBLE_SIGN_PCT, SLASH_DOWNTIME_PCT};
 
 // ── Evidence verification helpers ─────────────────────────────────────────────
 
@@ -35,10 +35,10 @@ fn bft_vote_signing_bytes(block_hash: &Hash256, round: u32, phase: DoubleVotePha
 /// Verify a Dilithium3 signature given raw pubkey bytes.
 /// Returns `false` for any invalid signature length or content.
 fn verify_sig(pubkey: &[u8], message: &[u8], sig_bytes: &[u8]) -> bool {
-    let Ok(sig) = bgd_crypto::Signature::from_bytes(sig_bytes) else {
+    let Ok(sig) = adel_crypto::Signature::from_bytes(sig_bytes) else {
         return false;
     };
-    bgd_crypto::verify(message, &sig, pubkey)
+    adel_crypto::verify(message, &sig, pubkey)
 }
 
 /// Construct the canonical bytes for a double-sign evidence message.
@@ -271,13 +271,13 @@ mod tests {
     use super::*;
     use crate::pos::staking::{Validator, ValidatorSet, ValidatorStatus};
 
-    const STAKE: u64 = 100_000_000_000; // 1,000 ADL (= MIN_STAKE)
+    const STAKE: u64 = 100_000_000_000; // 1,000 ADEL (= MIN_STAKE)
 
     /// Create a validator backed by a real Dilithium3 keypair.
     /// Returns (ValidatorSet, pubkey_hash, keypair).
-    fn one_validator_with_key() -> (ValidatorSet, [u8; 20], bgd_crypto::KeyPair) {
-        let kp = bgd_crypto::KeyPair::generate();
-        let full_hash = bgd_core::Hash256::digest(&kp.public_key);
+    fn one_validator_with_key() -> (ValidatorSet, [u8; 20], adel_crypto::KeyPair) {
+        let kp = adel_crypto::KeyPair::generate();
+        let full_hash = adel_core::Hash256::digest(&kp.public_key);
         let mut pubkey_hash = [0u8; 20];
         pubkey_hash.copy_from_slice(&full_hash.0[..20]);
 
@@ -310,8 +310,8 @@ mod tests {
         // Produce real Dilithium3 signatures over the canonical vote bytes.
         let msg_a = bft_vote_signing_bytes(&hash_a, round, phase);
         let msg_b = bft_vote_signing_bytes(&hash_b, round, phase);
-        let sig_a = bgd_crypto::sign(&msg_a, &kp.secret_key);
-        let sig_b = bgd_crypto::sign(&msg_b, &kp.secret_key);
+        let sig_a = adel_crypto::sign(&msg_a, &kp.secret_key);
+        let sig_b = adel_crypto::sign(&msg_b, &kp.secret_key);
 
         let evidence = DoubleVoteEvidence {
             validator_pubkey_hash: pubkey_hash,
@@ -342,8 +342,8 @@ mod tests {
             phase: DoubleVotePhase::Precommit,
             block_hash_a: Hash256([0xAA; 32]),
             block_hash_b: Hash256([0xBB; 32]),
-            signature_a: vec![0u8; bgd_crypto::SIG_SIZE], // wrong bytes
-            signature_b: vec![0u8; bgd_crypto::SIG_SIZE],
+            signature_a: vec![0u8; adel_crypto::SIG_SIZE], // wrong bytes
+            signature_b: vec![0u8; adel_crypto::SIG_SIZE],
         };
         // Fabricated evidence must be rejected — no slash applied.
         assert_eq!(slash_double_vote(&mut vs, &evidence), 0);
@@ -390,8 +390,8 @@ mod tests {
         // Produce real Dilithium3 signatures over the canonical double-sign bytes.
         let msg_a = double_sign_signing_bytes(&hash_a, height);
         let msg_b = double_sign_signing_bytes(&hash_b, height);
-        let sig_a = bgd_crypto::sign(&msg_a, &kp.secret_key);
-        let sig_b = bgd_crypto::sign(&msg_b, &kp.secret_key);
+        let sig_a = adel_crypto::sign(&msg_a, &kp.secret_key);
+        let sig_b = adel_crypto::sign(&msg_b, &kp.secret_key);
 
         let evidence = DoubleSignEvidence {
             validator_pubkey_hash: pubkey_hash,
@@ -416,8 +416,8 @@ mod tests {
             height: 50,
             block_hash_a: Hash256([0xAA; 32]),
             block_hash_b: Hash256([0xBB; 32]),
-            signature_a: vec![0u8; bgd_crypto::SIG_SIZE],
-            signature_b: vec![0u8; bgd_crypto::SIG_SIZE],
+            signature_a: vec![0u8; adel_crypto::SIG_SIZE],
+            signature_b: vec![0u8; adel_crypto::SIG_SIZE],
         };
         assert_eq!(slash_double_sign(&mut vs, &evidence), 0);
         assert_eq!(vs.get(&pubkey_hash).unwrap().status, ValidatorStatus::Active);

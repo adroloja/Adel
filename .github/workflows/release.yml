@@ -14,23 +14,23 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            artifact: adl-linux-x86_64
-            binary: target/release/adl
+            artifact: adel-linux-x86_64
+            binary: target/release/adel
             use_cross: false
 
           - os: windows-latest
-            artifact: adl-windows-x86_64.exe
-            binary: target/release/adl.exe
+            artifact: adel-windows-x86_64.exe
+            binary: target/release/adel.exe
             use_cross: false
 
           - os: macos-latest
-            artifact: adl-macos-x86_64
-            binary: target/release/adl
+            artifact: adel-macos-x86_64
+            binary: target/release/adel
             use_cross: false
 
           - os: ubuntu-22.04
-            artifact: adl-linux-aarch64
-            binary: target/aarch64-unknown-linux-gnu/release/adl
+            artifact: adel-linux-aarch64
+            binary: target/aarch64-unknown-linux-gnu/release/adel
             target: aarch64-unknown-linux-gnu
             use_cross: true
 
@@ -67,12 +67,12 @@ jobs:
 
       - name: Build (native)
         if: matrix.use_cross == false
-        run: cargo build --release --bin adl
+        run: cargo build --release --bin adel
         shell: bash
 
       - name: Build (cross — ARM64)
         if: matrix.use_cross == true
-        run: cross build --release --bin adl --target aarch64-unknown-linux-gnu
+        run: cross build --release --bin adel --target aarch64-unknown-linux-gnu
 
       - name: Copy binary
         shell: bash
@@ -103,24 +103,24 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          name: BITGOLD ${{ github.ref_name }}
+          name: ADEL ${{ github.ref_name }}
           body: |
-            ## BITGOLD ${{ github.ref_name }}
+            ## ADEL ${{ github.ref_name }}
 
             ### Download
 
             | Platform | File |
             |---|---|
-            | Linux x86_64 | `adl-linux-x86_64` |
-            | Linux ARM64 — Raspberry Pi 3/4/5 | `adl-linux-aarch64` |
-            | Windows x86_64 | `adl-windows-x86_64.exe` |
-            | macOS x86_64 | `adl-macos-x86_64` |
+            | Linux x86_64 | `adel-linux-x86_64` |
+            | Linux ARM64 — Raspberry Pi 3/4/5 | `adel-linux-aarch64` |
+            | Windows x86_64 | `adel-windows-x86_64.exe` |
+            | macOS x86_64 | `adel-macos-x86_64` |
 
             ### Quick Start
 
             1. Download the binary for your platform
-            2. Linux/macOS: `chmod +x btg-linux-x86_64 && mv btg-linux-x86_64 btg`
-            3. Create a wallet: `./adl wallet --data-dir ./wallet new mywallet`
+            2. Linux/macOS: `chmod +x adel-linux-x86_64 && mv adel-linux-x86_64 adel`
+            3. Create a wallet: `./adel wallet --data-dir ./wallet new mywallet`
             4. Follow the [Mining Guide](https://github.com/${{ github.repository }}/blob/main/MINING_GUIDE.md)
 
             ### Bootstrap node
@@ -132,9 +132,9 @@ jobs:
             ### Changelog
             See commit history for changes in this release.
           files: |
-            artifacts/adl-linux-x86_64/adl-linux-x86_64
-            artifacts/adl-linux-aarch64/adl-linux-aarch64
-            artifacts/adl-windows-x86_64.exe/adl-windows-x86_64.exe
-            artifacts/adl-macos-x86_64/adl-macos-x86_64
+            artifacts/adel-linux-x86_64/adel-linux-x86_64
+            artifacts/adel-linux-aarch64/adel-linux-aarch64
+            artifacts/adel-windows-x86_64.exe/adel-windows-x86_64.exe
+            artifacts/adel-macos-x86_64/adel-macos-x86_64
           draft: false
           prerelease: false

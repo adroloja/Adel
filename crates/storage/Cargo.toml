@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-storage"
+name        = "adel-storage"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -7,7 +7,8 @@ license.workspace    = true
 description = "RocksDB-backed persistent storage for chain, UTXO, and state"
 
 [dependencies]
-bgd-core  = { workspace = true }
+adel-core  = { workspace = true }
+adel-consensus = { workspace = true }
 rocksdb   = { workspace = true, features = ["zstd"] }
 serde     = { workspace = true }
 bincode   = { workspace = true }
@@ -15,6 +16,9 @@ hex       = { workspace = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }
 once_cell = { workspace = true }
+parking_lot = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+adel-crypto = { workspace = true }
+tokio = { workspace = true }

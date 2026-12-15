@@ -2,6 +2,7 @@ pub mod bft;
 pub mod pos;
 pub mod pow;
 pub mod transition;
+pub mod tx_check;
 pub mod validation;
 
 // ── BFT ───────────────────────────────────────────────────────────────────────
@@ -28,8 +29,13 @@ pub use pow::difficulty::DifficultyAdjuster;
 pub use pow::miner::{
     mine_block, mine_block_async, mine_block_parallel, MineResult, MinerConfig, MiningMetrics,
 };
-pub use pow::randomx::{key_block_height, RandomXContext, KEY_BLOCK_INTERVAL};
-pub use pow::{verify_pow, verify_pow_with_key};
+pub use pow::randomx::{
+    key_block_height, seed_height, RandomXContext, KEY_BLOCK_INTERVAL, RANDOMX_ENABLED,
+};
+pub use pow::{
+    expected_target, median_time_past, next_block_params, seed_hash, validate_pow_block, validate_pow_header,
+    verify_pow_with_key, ChainView, NextBlockParams,
+};
 
 // ── Transition ────────────────────────────────────────────────────────────────
 
@@ -37,4 +43,5 @@ pub use transition::{check_phase_transition, ChainPhase, TransitionState, OVERLA
 
 // ── Validation ────────────────────────────────────────────────────────────────
 
+pub use tx_check::{check_transaction, check_transaction_shape};
 pub use validation::BlockValidator;

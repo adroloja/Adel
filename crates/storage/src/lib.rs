@@ -1,4 +1,4 @@
 pub mod schema;
 pub mod store;
 
-pub use store::{ChainDB, ChainStore};
+pub use store::{Accepted, ChainDB, ChainStore};

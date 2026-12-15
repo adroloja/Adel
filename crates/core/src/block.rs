@@ -312,18 +312,20 @@ impl Block {
     /// it against `header.merkle_root`. Returns `true` if they match.
     pub fn verify_merkle_root(&self) -> bool {
         let tx_hashes: Vec<TxHash> =
-            self.transactions.iter().map(|tx| tx.txid()).collect();
+            self.transactions.iter().map(|tx| tx.wtxid()).collect();
         let computed = crate::merkle::compute_merkle_root(&tx_hashes);
         self.header.merkle_root == computed.0
     }
 
-    /// Approximate serialized size in bytes (for block-size enforcement).
+    /// Merkle root a header must declare for `transactions`.
+    pub fn merkle_root_of(transactions: &[Transaction]) -> [u8; 32] {
+        let leaves: Vec<TxHash> = transactions.iter().map(|tx| tx.wtxid()).collect();
+        crate::merkle::compute_merkle_root(&leaves).0
+    }
+
+    /// Serialized (bincode) size in bytes, for block-size enforcement.
     pub fn approx_size(&self) -> usize {
-        // Header canonical bytes + per-tx estimate + per-vote estimate
-        let header_size = 128;
-        let tx_size: usize = self.transactions.iter().map(|tx| tx.wire_size()).sum();
-        let vote_size = self.validator_signatures.len() * 3_330;
-        header_size + tx_size + vote_size
+        bincode::serialized_size(self).map_or(usize::MAX, |n| n as usize)
     }
 
     // ── Coinbase helpers ──────────────────────────────────────────────────────
@@ -335,7 +337,7 @@ impl Block {
 
     /// Total fees collected from non-coinbase transactions.
     pub fn total_fees(&self) -> u64 {
-        self.transactions.iter().skip(1).map(|tx| tx.fee).sum()
+        self.transactions.iter().skip(1).fold(0, |acc, tx| acc.saturating_add(tx.fee))
     }
 }
 
@@ -344,7 +346,7 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::{genesis_difficulty_target, TARGET_BLOCK_TIME_MS};
+    use crate::params::genesis_difficulty_target;
 
     fn dummy_header(height: u64, phase: ConsensusPhase) -> BlockHeader {
         BlockHeader {

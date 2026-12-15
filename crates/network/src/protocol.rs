@@ -3,7 +3,7 @@
 //! Each message is prefixed with a 1-byte MessageId discriminant and a
 //! 4-byte little-endian payload length, then the bincode-serialized payload.
 
-use bgd_core::{
+use adel_core::{
     block::{Block, BlockHeader},
     transaction::Transaction,
     Hash256, TxHash,
@@ -69,7 +69,7 @@ pub struct Handshake {
     pub best_height: u64,
     /// Sender's best block hash
     pub best_hash: Hash256,
-    /// User-agent string (e.g. "bgd/0.1.0")
+    /// User-agent string (e.g. "adel/0.1.0")
     pub user_agent: String,
     /// Capabilities bitmask (reserved, set to 0)
     pub capabilities: u32,
@@ -89,15 +89,11 @@ pub struct GetHeaders {
     pub max_count: u16,
 }
 
-/// A transaction broadcast over the P2P network, including the Dilithium3
-/// public keys needed to verify its signatures on the receiving end.
-///
-/// One entry in `pubkeys` per entry in `tx.signatures`, in the same order.
-/// Each entry is the raw 1952-byte Dilithium3 public key.
+/// A transaction broadcast over the P2P network.  The public keys needed to
+/// verify it travel inside its witnesses.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TxAnnouncement {
-    pub tx:      Transaction,
-    pub pubkeys: Vec<Vec<u8>>,
+    pub tx: Transaction,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

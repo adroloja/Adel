@@ -1,5 +1,5 @@
 //! Adel Testnet Faucet
-//! Drips a configurable amount of ADL to any address, rate-limited per IP.
+//! Drips a configurable amount of ADEL to any address, rate-limited per IP.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -18,18 +18,26 @@ use serde::{Deserialize, Serialize};
 use tower_http::cors::CorsLayer;
 use tracing::{error, info, warn};
 
-use bgd_crypto::{DilithiumPublicKey, KeyPair};
-use bgd_wallet::{build_tx, Utxo};
-use bgd_core::Hash256;
+use adel_crypto::{DilithiumPublicKey, KeyPair};
+use adel_wallet::{build_tx, Utxo};
+use adel_core::Hash256;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-faucet", about = "Adel testnet faucet")]
+#[command(name = "adel-faucet", about = "Adel testnet faucet")]
 struct Cli {
     /// JSON-RPC URL of the Adel node
     #[arg(long, default_value = "http://127.0.0.1:8001")]
     rpc_url: String,
+
+    /// Address to listen on; put a reverse proxy in front to expose it
+    #[arg(long, default_value = "127.0.0.1")]
+    bind: std::net::IpAddr,
+
+    /// Sign for mainnet instead of testnet
+    #[arg(long)]
+    mainnet: bool,
 
     /// Port to listen on
     #[arg(long, default_value_t = 3030)]
@@ -39,7 +47,7 @@ struct Cli {
     #[arg(long, default_value = "./faucet_keypair.json")]
     keypair_file: PathBuf,
 
-    /// Amount of ADL to drip per request
+    /// Amount of ADEL to drip per request
     #[arg(long, default_value_t = 10)]
     drip_amount: u64,
 
@@ -59,6 +67,7 @@ struct KeypairFile {
 // ── App state ─────────────────────────────────────────────────────────────────
 
 struct FaucetState {
+    chain_id: u32,
     pk: Vec<u8>,
     sk: Vec<u8>,
     faucet_address: [u8; 20],
@@ -76,8 +85,11 @@ async fn rpc_call<T: serde::de::DeserializeOwned>(
     params: serde_json::Value,
 ) -> anyhow::Result<T> {
     let client = reqwest::Client::new();
-    let resp = client
-        .post(url)
+    let mut request = client.post(url);
+    if let Ok(token) = std::env::var("ADEL_RPC_TOKEN") {
+        request = request.bearer_auth(token);
+    }
+    let resp = request
         .json(&serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -103,14 +115,14 @@ struct FaucetRequest {
 #[derive(Debug, Serialize)]
 struct FaucetResponse {
     txid: String,
-    amount_adl: u64,
+    amount_adel: u64,
 }
 
 #[derive(Debug, Serialize)]
 struct StatusResponse {
     status: &'static str,
     address: String,
-    drip_amount_adl: u64,
+    drip_amount_adel: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,7 +146,7 @@ async fn handle_root(State(state): State<Arc<FaucetState>>) -> impl IntoResponse
     AxumJson(StatusResponse {
         status: "ok",
         address: address_hex,
-        drip_amount_adl: state.drip_sats / 100_000_000,
+        drip_amount_adel: state.drip_sats / 100_000_000,
     })
 }
 
@@ -166,20 +178,27 @@ async fn handle_faucet(
         }
     };
 
-    // Rate limit by source IP
+    // Rate limit by source IP.  The slot is taken here, atomically, so
+    // concurrent requests cannot all pass the check.
     let now = Utc::now();
-    if let Some(last_drip) = state.rate_limiter.get(&ip) {
-        let elapsed = now - *last_drip;
-        let limit = Duration::hours(state.rate_limit_hours);
-        if elapsed < limit {
-            let remaining_secs = (limit - elapsed).num_seconds();
-            warn!("Rate limit hit for IP {ip}; retry in {remaining_secs}s");
-            return (
-                axum::http::StatusCode::TOO_MANY_REQUESTS,
-                AxumJson(serde_json::json!({
-                    "error": format!("rate limited; try again in {remaining_secs}s")
-                })),
-            );
+    let limit = Duration::hours(state.rate_limit_hours);
+    match state.rate_limiter.entry(ip) {
+        dashmap::mapref::entry::Entry::Occupied(mut slot) => {
+            let elapsed = now - *slot.get();
+            if elapsed < limit {
+                let remaining_secs = (limit - elapsed).num_seconds();
+                warn!("Rate limit hit for IP {ip}; retry in {remaining_secs}s");
+                return (
+                    axum::http::StatusCode::TOO_MANY_REQUESTS,
+                    AxumJson(serde_json::json!({
+                        "error": format!("rate limited; try again in {remaining_secs}s")
+                    })),
+                );
+            }
+            slot.insert(now);
+        }
+        dashmap::mapref::entry::Entry::Vacant(slot) => {
+            slot.insert(now);
         }
     }
 
@@ -234,7 +253,7 @@ async fn handle_faucet(
     };
 
     const FEE_SATS: u64 = 10_000;
-    let tx = match build_tx(&keypair, to_bytes, state.drip_sats, FEE_SATS, utxos) {
+    let tx = match build_tx(&keypair, to_bytes, state.drip_sats, FEE_SATS, utxos, state.chain_id) {
         Ok(t) => t,
         Err(e) => {
             error!("Failed to build transaction: {e}");
@@ -259,12 +278,11 @@ async fn handle_faucet(
         }
     };
     let raw_hex = hex::encode(&raw_bytes);
-    let pk_hex = hex::encode(&state.pk);
 
     let submit_result: serde_json::Value = match rpc_call(
         &state.rpc_url,
         "sendrawtransaction",
-        serde_json::json!([raw_hex, [pk_hex]]),
+        serde_json::json!([raw_hex]),
     )
     .await
     {
@@ -278,11 +296,8 @@ async fn handle_faucet(
         }
     };
 
-    // Record drip time
-    state.rate_limiter.insert(ip, now);
-
     info!(
-        "Dripped {} ADL to {} (txid: {txid})",
+        "Dripped {} ADEL to {} (txid: {txid})",
         state.drip_sats / 100_000_000,
         req.address,
     );
@@ -297,7 +312,7 @@ async fn handle_faucet(
         axum::http::StatusCode::OK,
         AxumJson(serde_json::json!({
             "txid": txid_str,
-            "amount_adl": state.drip_sats / 100_000_000,
+            "amount_adel": state.drip_sats / 100_000_000,
         })),
     )
 }
@@ -320,7 +335,14 @@ fn load_or_generate_keypair(path: &PathBuf) -> anyhow::Result<(Vec<u8>, Vec<u8>)
             secret_key: hex::encode(&kp.secret_key),
         };
         let json = serde_json::to_string_pretty(&kf)?;
-        std::fs::write(path, json)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        std::io::Write::write_all(&mut options.open(path)?, json.as_bytes())?;
         Ok((kp.public_key.clone(), kp.secret_key.clone()))
     }
 }
@@ -332,7 +354,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "bgd_faucet=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "adel_faucet=info,tower_http=info".into()),
         )
         .init();
 
@@ -346,9 +368,14 @@ async fn main() -> anyhow::Result<()> {
     let faucet_addr_hex = hex::encode(faucet_address);
     info!("Faucet address: {faucet_addr_hex}");
 
-    let drip_sats = cli.drip_amount * 100_000_000; // ADL → satoshis
+    let drip_sats = cli.drip_amount * 100_000_000; // ADEL → satoshis
 
     let state = Arc::new(FaucetState {
+        chain_id: if cli.mainnet {
+            adel_core::params::CHAIN_ID_MAINNET
+        } else {
+            adel_core::params::CHAIN_ID_TESTNET
+        },
         pk,
         sk,
         faucet_address,
@@ -368,10 +395,10 @@ async fn main() -> anyhow::Result<()> {
         .with_state(state)
         .into_make_service_with_connect_info::<SocketAddr>();
 
-    let bind_addr: SocketAddr = format!("0.0.0.0:{}", cli.port).parse()?;
+    let bind_addr = SocketAddr::new(cli.bind, cli.port);
     info!("Adel Faucet listening on http://{bind_addr}");
     info!("  RPC URL:       {}", cli.rpc_url);
-    info!("  Drip amount:   {} ADL ({drip_sats} sats)", cli.drip_amount);
+    info!("  Drip amount:   {} ADEL ({drip_sats} sats)", cli.drip_amount);
     info!("  Rate limit:    {}h per IP", cli.rate_limit_hours);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;

@@ -3,6 +3,258 @@
 version = 4
 
 [[package]]
+name = "adel-bench"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-crypto",
+ "adel-wallet",
+ "anyhow",
+ "bincode",
+ "chrono",
+ "clap",
+ "csv",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "adel-consensus"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-crypto",
+ "hex",
+ "parking_lot",
+ "randomx-rs",
+ "rayon",
+ "serde",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "adel-core"
+version = "0.1.0"
+dependencies = [
+ "bech32",
+ "bincode",
+ "bitflags 2.11.0",
+ "blake3",
+ "hex",
+ "once_cell",
+ "primitive-types",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "adel-crypto"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "blake3",
+ "bs58",
+ "criterion",
+ "hex",
+ "pqcrypto-dilithium",
+ "pqcrypto-kyber",
+ "pqcrypto-traits",
+ "serde",
+ "thiserror 1.0.69",
+ "zeroize",
+]
+
+[[package]]
+name = "adel-explorer"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-rpc",
+ "anyhow",
+ "bincode",
+ "chrono",
+ "clap",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "adel-faucet"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-crypto",
+ "adel-wallet",
+ "anyhow",
+ "axum",
+ "bincode",
+ "chrono",
+ "clap",
+ "dashmap",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower-http 0.5.2",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "adel-genesis-gen"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-crypto",
+ "anyhow",
+ "bincode",
+ "chrono",
+ "clap",
+ "hex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "adel-mempool"
+version = "0.1.0"
+dependencies = [
+ "adel-consensus",
+ "adel-core",
+ "adel-crypto",
+ "parking_lot",
+ "serde",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "adel-network"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-crypto",
+ "async-trait",
+ "bincode",
+ "bytes",
+ "dashmap",
+ "futures",
+ "libp2p",
+ "once_cell",
+ "parking_lot",
+ "rand 0.8.5",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "adel-node"
+version = "0.1.0"
+dependencies = [
+ "adel-consensus",
+ "adel-core",
+ "adel-crypto",
+ "adel-mempool",
+ "adel-network",
+ "adel-rpc",
+ "adel-storage",
+ "adel-wallet",
+ "anyhow",
+ "async-trait",
+ "bincode",
+ "clap",
+ "hex",
+ "libp2p",
+ "reqwest",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "adel-rpc"
+version = "0.1.0"
+dependencies = [
+ "adel-consensus",
+ "adel-core",
+ "adel-mempool",
+ "adel-network",
+ "adel-storage",
+ "anyhow",
+ "axum",
+ "bincode",
+ "bytes",
+ "governor",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tower 0.4.13",
+ "tower-http 0.5.2",
+ "tracing",
+]
+
+[[package]]
+name = "adel-storage"
+version = "0.1.0"
+dependencies = [
+ "adel-consensus",
+ "adel-core",
+ "adel-crypto",
+ "bincode",
+ "hex",
+ "once_cell",
+ "parking_lot",
+ "rocksdb",
+ "serde",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "adel-wallet"
+version = "0.1.0"
+dependencies = [
+ "adel-core",
+ "adel-crypto",
+ "aes-gcm",
+ "argon2",
+ "bincode",
+ "bip39",
+ "blake3",
+ "hex",
+ "rand 0.8.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "aead"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -351,252 +603,6 @@ name = "bech32"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
-
-[[package]]
-name = "bgd-bench"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bgd-core",
- "bgd-crypto",
- "bgd-wallet",
- "bincode",
- "chrono",
- "clap",
- "csv",
- "hex",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "bgd-consensus"
-version = "0.1.0"
-dependencies = [
- "bgd-core",
- "bgd-crypto",
- "hex",
- "parking_lot",
- "randomx-rs",
- "rayon",
- "serde",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "bgd-core"
-version = "0.1.0"
-dependencies = [
- "bech32",
- "bincode",
- "bitflags 2.11.0",
- "blake3",
- "hex",
- "once_cell",
- "primitive-types",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "bgd-crypto"
-version = "0.1.0"
-dependencies = [
- "bgd-core",
- "blake3",
- "bs58",
- "criterion",
- "hex",
- "pqcrypto-dilithium",
- "pqcrypto-kyber",
- "pqcrypto-traits",
- "serde",
- "thiserror 1.0.69",
- "zeroize",
-]
-
-[[package]]
-name = "bgd-explorer"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bgd-core",
- "bgd-rpc",
- "bincode",
- "chrono",
- "clap",
- "hex",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "bgd-faucet"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "bgd-core",
- "bgd-crypto",
- "bgd-wallet",
- "bincode",
- "chrono",
- "clap",
- "dashmap",
- "hex",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tower-http 0.5.2",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "bgd-genesis-gen"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bgd-core",
- "bgd-crypto",
- "bincode",
- "chrono",
- "clap",
- "hex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bgd-mempool"
-version = "0.1.0"
-dependencies = [
- "bgd-core",
- "bgd-crypto",
- "parking_lot",
- "serde",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "bgd-network"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bgd-core",
- "bgd-crypto",
- "bincode",
- "bytes",
- "dashmap",
- "futures",
- "libp2p",
- "once_cell",
- "parking_lot",
- "rand 0.8.5",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "bgd-node"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "bgd-consensus",
- "bgd-core",
- "bgd-crypto",
- "bgd-mempool",
- "bgd-network",
- "bgd-rpc",
- "bgd-storage",
- "bgd-wallet",
- "bincode",
- "clap",
- "hex",
- "libp2p",
- "reqwest",
- "rpassword",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "bgd-rpc"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "bgd-consensus",
- "bgd-core",
- "bgd-mempool",
- "bgd-storage",
- "bincode",
- "bytes",
- "governor",
- "hex",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tower 0.4.13",
- "tower-http 0.5.2",
- "tracing",
-]
-
-[[package]]
-name = "bgd-storage"
-version = "0.1.0"
-dependencies = [
- "bgd-core",
- "bincode",
- "hex",
- "once_cell",
- "rocksdb",
- "serde",
- "tempfile",
- "thiserror 1.0.69",
- "tracing",
-]
-
-[[package]]
-name = "bgd-wallet"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "argon2",
- "bgd-core",
- "bgd-crypto",
- "bincode",
- "bip39",
- "blake3",
- "hex",
- "rand 0.8.5",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 1.0.69",
- "tracing",
- "zeroize",
-]
 
 [[package]]
 name = "bincode"

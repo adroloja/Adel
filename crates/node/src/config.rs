@@ -22,7 +22,7 @@
 //! auth_token  = ""
 //!
 //! [consensus]
-//! min_validator_stake = 100000000000  # 1 000 ADL in satoshis
+//! min_validator_stake = 100000000000  # 1 000 ADEL in satoshis
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -131,7 +131,7 @@ impl Default for RpcSection {
 
 impl Default for ConsensusSection {
     fn default() -> Self {
-        use bgd_core::params::MIN_STAKE;
+        use adel_core::params::MIN_STAKE;
         ConsensusSection { min_validator_stake: MIN_STAKE }
     }
 }
@@ -156,32 +156,41 @@ impl NodeConfig {
         }
     }
 
-    /// Parse the coinbase address into a 20-byte hash, or return all-zero burn address.
+    /// Chain id of the selected network.
+    pub fn chain_id(&self) -> u32 {
+        if self.testnet {
+            adel_core::params::CHAIN_ID_TESTNET
+        } else {
+            adel_core::params::CHAIN_ID_MAINNET
+        }
+    }
+
+    /// Parse the coinbase address into a 20-byte hash.
     ///
     /// Accepts two formats:
-    /// - Bech32m (`adl1…`): produced by `bgd_core::address::Address::to_bech32()`
-    /// - Base58check (`3…`): produced by `adl wallet new` / `bgd_crypto::Address`
-    pub fn coinbase_hash(&self) -> [u8; 20] {
-        use bgd_core::address::Address;
+    /// - Bech32m (`adel1…`): produced by `adel_core::address::Address::to_bech32()`
+    /// - Base58check (`3…`): produced by `adel wallet new` / `adel_crypto::Address`
+    ///
+    /// Empty means the all-zero burn address.  Anything else unparseable is an
+    /// error: mining to it would destroy every reward.
+    pub fn coinbase_hash(&self) -> anyhow::Result<[u8; 20]> {
         if self.mining.coinbase_address.is_empty() {
-            return [0u8; 20];
+            return Ok([0u8; 20]);
         }
-        // Try bech32m first (btg1…)
-        if let Ok(addr) = Address::from_bech32(&self.mining.coinbase_address) {
-            return addr.hash;
-        }
-        // Fall back to base58check (wallet format: version || blake3[32] || checksum)
-        // The first 20 bytes of the 32-byte BLAKE3 hash are identical to the
-        // 20-byte hash used by bgd_core::address::Address (both hash the same pubkey).
-        if let Ok(crypto_addr) = bgd_crypto::Address::from_base58check(&self.mining.coinbase_address) {
-            let mut hash = [0u8; 20];
-            hash.copy_from_slice(&crypto_addr.0[..20]);
-            return hash;
-        }
-        tracing::warn!(
-            addr = %self.mining.coinbase_address,
-            "invalid coinbase address, using burn address"
-        );
-        [0u8; 20]
+        parse_address(&self.mining.coinbase_address).context("invalid mining.coinbase_address")
     }
+}
+
+/// The 20-byte hash of a bech32m or base58check address.
+pub fn parse_address(text: &str) -> anyhow::Result<[u8; 20]> {
+    if let Ok(addr) = adel_core::address::Address::from_bech32(text) {
+        return Ok(addr.hash);
+    }
+    // Wallet format: version || blake3[32] || checksum.  The first 20 bytes are
+    // the same hash that `adel_core::address::Address` uses.
+    let addr = adel_crypto::Address::from_base58check(text)
+        .map_err(|_| anyhow::anyhow!("'{text}' is not a valid Adel address"))?;
+    let mut hash = [0u8; 20];
+    hash.copy_from_slice(&addr.0[..20]);
+    Ok(hash)
 }

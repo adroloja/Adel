@@ -7,7 +7,8 @@ use std::{
 };
 
 use libp2p::{
-    gossipsub::{self, IdentTopic, TopicHash},
+    allow_block_list, connection_limits,
+    gossipsub::{self, IdentTopic, MessageAcceptance, TopicHash},
     identify,
     kad::{self, store::MemoryStore},
     multiaddr::Protocol,
@@ -21,26 +22,61 @@ use futures::StreamExt as _;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-use bgd_core::{Block, Transaction};
+use adel_core::{
+    params::{MAX_BLOCK_SIZE, MAX_REORG_DEPTH},
+    Block, Transaction,
+};
 
 use crate::{
     behaviour::{AdelBehaviour, AdelBehaviourEvent, BincodeSyncCodec, SyncRequest, SyncResponse},
     config::NetworkConfig,
-    events::{BlockRequestId, NetworkCommand, NetworkEvent},
+    events::{BlockRequestId, NetworkCommand, NetworkEvent, Verdict},
     peer::{PeerDirection, PeerInfo, PeerManager},
     protocol::{TxAnnouncement, WireBftVote},
 };
 
-// ── Topic constants ───────────────────────────────────────────────────────────
+// ── Topics ────────────────────────────────────────────────────────────────────
 
-const TOPIC_BLOCKS: &str = "/bgd/blocks/1.0";
-const TOPIC_TXS:    &str = "/bgd/txs/1.0";
-const TOPIC_BFT:    &str = "/bgd/bft/1.0";
+#[derive(Clone)]
+struct Topics {
+    blocks: IdentTopic,
+    txs: IdentTopic,
+    bft: IdentTopic,
+}
+
+impl Topics {
+    fn new(chain_id: u32) -> Self {
+        let topic = |kind| IdentTopic::new(format!("/adel/{chain_id:08x}/{kind}/2"));
+        Topics { blocks: topic("blocks"), txs: topic("txs"), bft: topic("bft") }
+    }
+}
 
 // ── Ban scoring ───────────────────────────────────────────────────────────────
 
-/// Score added per "strike". Three strikes (3 × 34 = 102 ≥ 100) = banned.
-const STRIKE_SCORE: u32 = 34;
+/// Invalid messages after which a peer is blocked until restart.
+const MAX_STRIKES: u32 = 3;
+
+/// Record a strike; at [`MAX_STRIKES`] the peer is blocked and disconnected.
+/// Strikes survive reconnection.
+async fn penalize(
+    swarm: &mut Swarm<AdelBehaviour>,
+    strikes: &mut HashMap<PeerId, u32>,
+    ibd: &mut Option<IbdState>,
+    event_tx: &mpsc::Sender<NetworkEvent>,
+    peer: PeerId,
+) {
+    let n = strikes.entry(peer).or_insert(0);
+    *n += 1;
+    if ibd.as_ref().is_some_and(|s| s.sync_peer == peer) {
+        *ibd = None;
+    }
+    if *n == MAX_STRIKES {
+        warn!(peer = %peer, "peer banned");
+        swarm.behaviour_mut().banned.block_peer(peer);
+        // Do not await: the node may be blocked sending us a command.
+        let _ = event_tx.try_send(NetworkEvent::PeerBanned { peer_id: peer });
+    }
+}
 
 // ── IBD state ─────────────────────────────────────────────────────────────────
 
@@ -91,7 +127,17 @@ fn load_or_generate_keypair(path: Option<&Path>) -> libp2p::identity::Keypair {
             if let Some(parent) = p.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            match std::fs::write(p, &encoded) {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
+            let written = options
+                .open(p)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, &encoded));
+            match written {
                 Ok(_)  => info!(path = %p.display(), "node identity saved"),
                 Err(e) => warn!(path = %p.display(), err = %e, "failed to save identity"),
             }
@@ -135,8 +181,25 @@ impl SwarmManager {
         self.send(NetworkCommand::BroadcastBlock(Box::new(block))).await
     }
 
-    pub async fn broadcast_tx(&self, tx: Transaction, pubkeys: Vec<Vec<u8>>) -> Result<(), NetworkError> {
-        self.send(NetworkCommand::BroadcastTx(tx, pubkeys)).await
+    pub async fn broadcast_tx(&self, tx: Transaction) -> Result<(), NetworkError> {
+        self.send(NetworkCommand::BroadcastTx(tx)).await
+    }
+
+    pub async fn report_validation(
+        &self,
+        from: PeerId,
+        message_id: gossipsub::MessageId,
+        verdict: Verdict,
+    ) -> Result<(), NetworkError> {
+        self.send(NetworkCommand::ReportValidation { from, message_id, verdict }).await
+    }
+
+    pub async fn penalize(&self, peer: PeerId) -> Result<(), NetworkError> {
+        self.send(NetworkCommand::Penalize(peer)).await
+    }
+
+    pub async fn sync_from(&self, peer: PeerId) -> Result<(), NetworkError> {
+        self.send(NetworkCommand::SyncFrom(peer)).await
     }
 
     pub async fn broadcast_bft_vote(&self, vote: WireBftVote) -> Result<(), NetworkError> {
@@ -194,6 +257,10 @@ fn build_swarm(
     let gs_config = gossipsub::ConfigBuilder::default()
         .heartbeat_interval(Duration::from_secs(1))
         .validation_mode(gossipsub::ValidationMode::Strict)
+        // The default (64 KiB) is far smaller than a block.
+        .max_transmit_size(MAX_BLOCK_SIZE + 64 * 1024)
+        // Nothing is relayed until the node has validated it.
+        .validate_messages()
         .build()
         .map_err(|e| e.to_string())?;
     let gossipsub = gossipsub::Behaviour::new(
@@ -218,7 +285,7 @@ fn build_swarm(
 
     // Identify
     let identify = identify::Behaviour::new(
-        identify::Config::new("/bgd/id/1.0.0".into(), keypair.public()),
+        identify::Config::new(format!("/adel/{:08x}/id/2", config.chain_id), keypair.public()),
     );
 
     // Ping
@@ -226,15 +293,27 @@ fn build_swarm(
 
     // Request-response (sync)
     let request_response = request_response::Behaviour::<BincodeSyncCodec>::new(
-        [(libp2p::StreamProtocol::new("/bgd/sync/1.0"), request_response::ProtocolSupport::Full)],
+        [(
+            libp2p::StreamProtocol::try_from_owned(format!("/adel/{:08x}/sync/2", config.chain_id))?,
+            request_response::ProtocolSupport::Full,
+        )],
         request_response::Config::default(),
     );
+
+    let limits = connection_limits::Behaviour::new(
+        connection_limits::ConnectionLimits::default()
+            .with_max_pending_incoming(Some(32))
+            .with_max_established_incoming(Some(config.max_inbound as u32))
+            .with_max_established_outgoing(Some(config.max_outbound as u32))
+            .with_max_established_per_peer(Some(2)),
+    );
+    let banned = allow_block_list::Behaviour::default();
 
     let swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default)?
         .with_behaviour(|_| {
-            Ok(AdelBehaviour { gossipsub, kademlia, identify, ping, request_response })
+            Ok(AdelBehaviour { limits, banned, gossipsub, kademlia, identify, ping, request_response })
         })?
         .with_swarm_config(|c: libp2p::swarm::Config| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
@@ -251,7 +330,7 @@ async fn swarm_task(
     event_tx: mpsc::Sender<NetworkEvent>,
 ) {
     // Listen
-    let listen_addr: Multiaddr = format!("/ip4/0.0.0.0/tcp/{}", config.listen_port)
+    let listen_addr: Multiaddr = format!("/ip4/{}/tcp/{}", config.listen_ip, config.listen_port)
         .parse()
         .expect("valid listen multiaddr");
     if let Err(e) = swarm.listen_on(listen_addr) {
@@ -259,12 +338,10 @@ async fn swarm_task(
     }
 
     // Subscribe to gossip topics
-    let block_topic = IdentTopic::new(TOPIC_BLOCKS);
-    let tx_topic    = IdentTopic::new(TOPIC_TXS);
-    let bft_topic   = IdentTopic::new(TOPIC_BFT);
-    let _ = swarm.behaviour_mut().gossipsub.subscribe(&block_topic);
-    let _ = swarm.behaviour_mut().gossipsub.subscribe(&tx_topic);
-    let _ = swarm.behaviour_mut().gossipsub.subscribe(&bft_topic);
+    let topics = Topics::new(config.chain_id);
+    for topic in [&topics.blocks, &topics.txs, &topics.bft] {
+        let _ = swarm.behaviour_mut().gossipsub.subscribe(topic);
+    }
 
     // Dial bootstrap peers
     for addr_str in config.bootstrap_addrs() {
@@ -281,9 +358,7 @@ async fn swarm_task(
     let mut next_resp_id: u64 = 0;
     let mut local_height: u64 = 0;
     let mut maintenance = tokio::time::interval(Duration::from_secs(30));
-    let block_topic_hash: TopicHash = block_topic.hash();
-    let tx_topic_hash:    TopicHash = tx_topic.hash();
-    let bft_topic_hash:   TopicHash = bft_topic.hash();
+    let mut strikes: HashMap<PeerId, u32> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -293,7 +368,7 @@ async fn swarm_task(
                     event, &mut swarm, &peer_manager,
                     &event_tx, &mut ibd, &mut pending_resp, &mut next_resp_id,
                     local_height,
-                    &block_topic_hash, &tx_topic_hash, &bft_topic_hash,
+                    &topics, &mut strikes,
                 ).await;
             }
             cmd = cmd_rx.recv() => {
@@ -301,7 +376,7 @@ async fn swarm_task(
                     None => break,
                     Some(cmd) => handle_command(
                         cmd, &mut swarm, &peer_manager, &mut ibd, &mut pending_resp,
-                        &mut local_height,
+                        &mut local_height, &topics, &mut strikes, &event_tx,
                     ).await,
                 }
             }
@@ -327,9 +402,8 @@ async fn handle_swarm_event(
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,
     next_resp_id: &mut u64,
     local_height: u64,
-    block_topic: &TopicHash,
-    tx_topic: &TopicHash,
-    bft_topic: &TopicHash,
+    topics: &Topics,
+    strikes: &mut HashMap<PeerId, u32>,
 ) {
     match event {
         SwarmEvent::NewListenAddr { address, .. } => {
@@ -359,8 +433,8 @@ async fn handle_swarm_event(
         }
         SwarmEvent::Behaviour(behaviour_event) => {
             handle_behaviour_event(
-                behaviour_event, swarm, peer_manager, event_tx, ibd,
-                pending_resp, next_resp_id, local_height, block_topic, tx_topic, bft_topic,
+                behaviour_event, swarm, event_tx, ibd,
+                pending_resp, next_resp_id, local_height, topics, strikes,
             ).await;
         }
         _ => {}
@@ -370,69 +444,45 @@ async fn handle_swarm_event(
 async fn handle_behaviour_event(
     event: AdelBehaviourEvent,
     swarm: &mut Swarm<AdelBehaviour>,
-    peer_manager: &PeerManager,
     event_tx: &mpsc::Sender<NetworkEvent>,
     ibd: &mut Option<IbdState>,
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,
     next_resp_id: &mut u64,
     local_height: u64,
-    block_topic: &TopicHash,
-    tx_topic: &TopicHash,
-    bft_topic: &TopicHash,
+    topics: &Topics,
+    strikes: &mut HashMap<PeerId, u32>,
 ) {
     match event {
         // ── Gossipsub ────────────────────────────────────────────────────────
-        AdelBehaviourEvent::Gossipsub(gossipsub::Event::Message { propagation_source, message, .. }) => {
-            let topic = &message.topic;
-            if topic == block_topic {
-                match bincode::deserialize::<Block>(&message.data) {
-                    Ok(block) => {
-                        let _ = event_tx.send(NetworkEvent::BlockGossip {
-                            from: propagation_source,
-                            block: Box::new(block),
-                        }).await;
-                    }
-                    Err(_) => {
-                        // Invalid block data = strike
-                        if peer_manager.add_ban_score(&propagation_source.to_string(), STRIKE_SCORE) {
-                            warn!(peer = %propagation_source, "peer banned: invalid gossip block");
-                            let _ = swarm.disconnect_peer_id(propagation_source);
-                            let _ = event_tx.send(NetworkEvent::PeerBanned { peer_id: propagation_source }).await;
-                        }
-                    }
+        AdelBehaviourEvent::Gossipsub(gossipsub::Event::Message { propagation_source, message_id, message }) => {
+            let from = propagation_source;
+            let is = |t: &IdentTopic| message.topic == TopicHash::from(t.hash());
+            let event = if is(&topics.blocks) {
+                bincode::deserialize::<Block>(&message.data).ok().map(|block| {
+                    NetworkEvent::BlockGossip { from, message_id: message_id.clone(), block: Box::new(block) }
+                })
+            } else if is(&topics.txs) {
+                bincode::deserialize::<TxAnnouncement>(&message.data).ok().map(|ann| {
+                    NetworkEvent::TxGossip { from, message_id: message_id.clone(), tx: ann.tx }
+                })
+            } else if is(&topics.bft) && bincode::deserialize::<WireBftVote>(&message.data).is_ok() {
+                // BFT is not wired into the node: neither relay nor penalise.
+                let _ = swarm.behaviour_mut().gossipsub.report_message_validation_result(
+                    &message_id, &from, MessageAcceptance::Ignore,
+                );
+                return;
+            } else {
+                None
+            };
+            match event {
+                Some(event) => {
+                    let _ = event_tx.send(event).await;
                 }
-            } else if topic == tx_topic {
-                match bincode::deserialize::<TxAnnouncement>(&message.data) {
-                    Ok(ann) => {
-                        let _ = event_tx.send(NetworkEvent::TxGossip {
-                            from: propagation_source,
-                            tx:      ann.tx,
-                            pubkeys: ann.pubkeys,
-                        }).await;
-                    }
-                    Err(_) => {
-                        if peer_manager.add_ban_score(&propagation_source.to_string(), STRIKE_SCORE) {
-                            warn!(peer = %propagation_source, "peer banned: invalid gossip tx");
-                            let _ = swarm.disconnect_peer_id(propagation_source);
-                            let _ = event_tx.send(NetworkEvent::PeerBanned { peer_id: propagation_source }).await;
-                        }
-                    }
-                }
-            } else if topic == bft_topic {
-                match bincode::deserialize::<WireBftVote>(&message.data) {
-                    Ok(vote) => {
-                        let _ = event_tx.send(NetworkEvent::BftVoteGossip {
-                            from: propagation_source,
-                            vote,
-                        }).await;
-                    }
-                    Err(_) => {
-                        if peer_manager.add_ban_score(&propagation_source.to_string(), STRIKE_SCORE) {
-                            warn!(peer = %propagation_source, "peer banned: invalid gossip bft vote");
-                            let _ = swarm.disconnect_peer_id(propagation_source);
-                            let _ = event_tx.send(NetworkEvent::PeerBanned { peer_id: propagation_source }).await;
-                        }
-                    }
+                None => {
+                    let _ = swarm.behaviour_mut().gossipsub.report_message_validation_result(
+                        &message_id, &from, MessageAcceptance::Reject,
+                    );
+                    penalize(swarm, strikes, ibd, event_tx, from).await;
                 }
             }
         }
@@ -474,7 +524,7 @@ async fn handle_behaviour_event(
                         SyncRequest::GetStatus => {
                             let _ = swarm.behaviour_mut().request_response.send_response(
                                 channel,
-                                SyncResponse::Status { best_height: local_height, best_hash: bgd_core::Hash256::ZERO },
+                                SyncResponse::Status { best_height: local_height, best_hash: adel_core::Hash256::ZERO },
                             );
                         }
                         SyncRequest::GetBlocks { start_height, max_count } => {
@@ -530,10 +580,11 @@ async fn handle_behaviour_event(
                                     let batch = blocks.len() as u64;
                                     for block in blocks {
                                         let _ = event_tx.send(NetworkEvent::SyncBlock {
+                                            from: peer,
                                             block: Box::new(block),
                                         }).await;
                                     }
-                                    state.next_height += batch;
+                                    state.next_height = state.next_height.saturating_add(batch);
                                     let percent = state.percent();
                                     let _ = event_tx.send(NetworkEvent::SyncProgress {
                                         current: state.next_height,
@@ -564,14 +615,17 @@ async fn handle_behaviour_event(
                         if let SyncResponse::Status { best_height, .. } = response {
                             if ibd.is_none() && best_height > 0 {
                                 info!(peer = %peer, target = best_height, "starting IBD");
+                                // Start below our tip so a competing branch is
+                                // fetched from before the fork.
+                                let start_height = local_height.min(best_height).saturating_sub(MAX_REORG_DEPTH);
                                 let rid = swarm.behaviour_mut().request_response.send_request(
                                     &peer,
-                                    SyncRequest::GetBlocks { start_height: 0, max_count: SYNC_BATCH_SIZE },
+                                    SyncRequest::GetBlocks { start_height, max_count: SYNC_BATCH_SIZE },
                                 );
                                 *ibd = Some(IbdState {
                                     sync_peer: peer,
                                     target_height: best_height,
-                                    next_height: 0,
+                                    next_height: start_height,
                                     pending: Some(rid),
                                 });
                             }
@@ -601,31 +655,50 @@ async fn handle_command(
     ibd: &mut Option<IbdState>,
     pending_resp: &mut HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)>,
     local_height: &mut u64,
+    topics: &Topics,
+    strikes: &mut HashMap<PeerId, u32>,
+    event_tx: &mpsc::Sender<NetworkEvent>,
 ) {
     match cmd {
         NetworkCommand::BroadcastBlock(block) => {
             if let Ok(data) = bincode::serialize(&*block) {
-                let topic = IdentTopic::new(TOPIC_BLOCKS);
-                if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topic, data) {
+                if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topics.blocks.clone(), data) {
                     warn!("gossip block publish failed: {e}");
                 }
             }
         }
-        NetworkCommand::BroadcastTx(tx, pubkeys) => {
-            let ann = TxAnnouncement { tx, pubkeys };
-            if let Ok(data) = bincode::serialize(&ann) {
-                let topic = IdentTopic::new(TOPIC_TXS);
-                if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topic, data) {
+        NetworkCommand::BroadcastTx(tx) => {
+            if let Ok(data) = bincode::serialize(&TxAnnouncement { tx }) {
+                if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topics.txs.clone(), data) {
                     warn!("gossip tx publish failed: {e}");
                 }
             }
         }
         NetworkCommand::BroadcastBftVote(vote) => {
             if let Ok(data) = bincode::serialize(&vote) {
-                let topic = IdentTopic::new(TOPIC_BFT);
-                if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topic, data) {
+                if let Err(e) = swarm.behaviour_mut().gossipsub.publish(topics.bft.clone(), data) {
                     warn!("gossip bft publish failed: {e}");
                 }
+            }
+        }
+        NetworkCommand::ReportValidation { from, message_id, verdict } => {
+            let acceptance = match verdict {
+                Verdict::Accept => MessageAcceptance::Accept,
+                Verdict::Ignore => MessageAcceptance::Ignore,
+                Verdict::Reject => MessageAcceptance::Reject,
+            };
+            let _ = swarm
+                .behaviour_mut()
+                .gossipsub
+                .report_message_validation_result(&message_id, &from, acceptance);
+            if verdict == Verdict::Reject {
+                penalize(swarm, strikes, ibd, event_tx, from).await;
+            }
+        }
+        NetworkCommand::Penalize(peer) => penalize(swarm, strikes, ibd, event_tx, peer).await,
+        NetworkCommand::SyncFrom(peer) => {
+            if ibd.is_none() {
+                swarm.behaviour_mut().request_response.send_request(&peer, SyncRequest::GetStatus);
             }
         }
         NetworkCommand::ConnectPeer(addr) => {

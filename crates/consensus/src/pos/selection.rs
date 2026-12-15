@@ -5,7 +5,7 @@
 //!   index = u64::from_le_bytes(seed[0..8]) % total_staked
 //!   Walk validators sorted by stake until cumulative stake ≥ index.
 
-use bgd_core::{Hash256, params::EPOCH_LENGTH};
+use adel_core::{Hash256, params::EPOCH_LENGTH};
 use super::staking::{Validator, ValidatorSet};
 
 /// Select the block proposer for a given slot.

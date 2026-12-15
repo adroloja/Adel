@@ -3,7 +3,7 @@
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
-use bgd_core::Hash256;
+use adel_core::Hash256;
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()

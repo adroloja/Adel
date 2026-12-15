@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use bgd_core::{
+use adel_core::{
     params::{BFT_PHASE_TIMEOUT_MS, BFT_QUORUM_DENOMINATOR, BFT_QUORUM_NUMERATOR},
     Hash256,
 };
@@ -205,8 +205,8 @@ impl BftEngine {
         let short: [u8; 20] = vote.voter_pubkey_hash[..20].try_into().unwrap();
         if let Some(pubkey) = self.committee_pubkeys.get(&short) {
             let msg = vote.signing_bytes();
-            let sig_ok = bgd_crypto::Signature::from_bytes(&vote.signature)
-                .map(|sig| bgd_crypto::verify(&msg, &sig, pubkey))
+            let sig_ok = adel_crypto::Signature::from_bytes(&vote.signature)
+                .map(|sig| adel_crypto::verify(&msg, &sig, pubkey))
                 .unwrap_or(false);
             if !sig_ok {
                 warn!(

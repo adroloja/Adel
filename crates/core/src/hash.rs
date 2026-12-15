@@ -52,9 +52,10 @@ impl Hash256 {
 
     /// Parse from a 64-char hex string.
     pub fn from_hex(s: &str) -> Result<Self, hex::FromHexError> {
-        let bytes = hex::decode(s)?;
+        // `decode_to_slice` rejects any length other than exactly 64 hex chars,
+        // so untrusted input can never panic here.
         let mut arr = [0u8; 32];
-        arr.copy_from_slice(&bytes);
+        hex::decode_to_slice(s, &mut arr)?;
         Ok(Hash256(arr))
     }
 
@@ -131,7 +132,7 @@ mod tests {
 
     #[test]
     fn hash_roundtrip() {
-        let h = Hash256::digest(b"bitgold genesis");
+        let h = Hash256::digest(b"adel genesis");
         let hex = h.to_hex();
         assert_eq!(h, Hash256::from_hex(&hex).unwrap());
     }

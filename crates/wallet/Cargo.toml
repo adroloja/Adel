@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-wallet"
+name        = "adel-wallet"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -7,8 +7,8 @@ license.workspace    = true
 description = "HD wallet: post-quantum key generation, transaction building and signing"
 
 [dependencies]
-bgd-core   = { workspace = true }
-bgd-crypto = { workspace = true }
+adel-core   = { workspace = true }
+adel-crypto = { workspace = true }
 serde      = { workspace = true }
 serde_json = { workspace = true }
 thiserror  = { workspace = true }

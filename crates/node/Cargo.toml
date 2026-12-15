@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-node"
+name        = "adel-node"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -7,18 +7,18 @@ license.workspace    = true
 description = "Adel full node binary"
 
 [[bin]]
-name = "adl"
+name = "adel"
 path = "src/main.rs"
 
 [dependencies]
-bgd-core      = { workspace = true }
-bgd-crypto    = { workspace = true }
-bgd-consensus = { workspace = true }
-bgd-network   = { workspace = true }
-bgd-mempool   = { workspace = true }
-bgd-storage   = { workspace = true }
-bgd-wallet    = { workspace = true }
-bgd-rpc       = { workspace = true }
+adel-core      = { workspace = true }
+adel-crypto    = { workspace = true }
+adel-consensus = { workspace = true }
+adel-network   = { workspace = true }
+adel-mempool   = { workspace = true }
+adel-storage   = { workspace = true }
+adel-wallet    = { workspace = true }
+adel-rpc       = { workspace = true }
 tokio         = { workspace = true }
 clap          = { workspace = true }
 serde         = { workspace = true }

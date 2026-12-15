@@ -18,32 +18,39 @@ use std::sync::{
     Arc,
 };
 
-use bgd_core::{
+use adel_core::{
     block::{Block, BlockHeader},
-    merkle::compute_merkle_root,
     params::{block_reward, MAX_BLOCK_SIZE},
     transaction::Transaction,
     Hash256, U256,
 };
-use bgd_consensus::pow::miner::{mine_block_async, MinerConfig};
-use bgd_mempool::Mempool;
-use bgd_storage::ChainStore;
+use adel_consensus::pow::miner::{mine_block_async, MinerConfig};
+use adel_mempool::Mempool;
+use adel_storage::{Accepted, ChainStore};
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
 /// Snapshot of the current chain tip used to build block templates.
+///
+/// `difficulty`, `seed_hash` and `median_time_past` are the consensus
+/// parameters for the **next** block (height `height + 1`).
 #[derive(Debug, Clone)]
 pub struct ChainTip {
-    pub height:     u64,
-    pub prev_hash:  [u8; 32],
-    pub difficulty: U256,
+    pub height:           u64,
+    pub prev_hash:        [u8; 32],
+    pub difficulty:       U256,
+    pub seed_hash:        Hash256,
+    pub median_time_past: u64,
 }
 
 /// Notification sent to the main event loop when a new block is mined.
 pub struct MinedBlock {
     pub block:        Block,
+    /// Blocks that joined and left the active chain.
+    pub connected:    Vec<Block>,
+    pub disconnected: Vec<Block>,
     /// H/s reported by the rayon miner for this round.
     pub hashrate:     f64,
     /// Total hashes computed this round.
@@ -62,7 +69,8 @@ pub static HASHRATE: AtomicU64 = AtomicU64::new(0);
 /// The caller must drive the returned `mpsc::Receiver<MinedBlock>` inside its
 /// main event loop.  When `shutdown_rx` fires the task exits cleanly.
 ///
-/// **The caller is responsible for persisting and broadcasting mined blocks.**
+/// Mined blocks are already stored; **the caller updates the mempool and
+/// broadcasts them.**
 pub fn spawn_miner(
     store:           Arc<ChainStore>,
     mempool:         Arc<Mempool>,
@@ -73,10 +81,34 @@ pub fn spawn_miner(
 ) -> mpsc::Receiver<MinedBlock> {
     let (result_tx, result_rx) = mpsc::channel::<MinedBlock>(4);
 
+    // Live hashrate sampler: RandomX blocks can take minutes for a small
+    // miner, so report the rate continuously instead of only on success.
+    {
+        let mut shutdown = shutdown_rx.clone();
+        tokio::spawn(async move {
+            const SAMPLE_SECS: u64 = 5;
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(SAMPLE_SECS));
+            let mut last = adel_consensus::pow::miner::total_hashes();
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        let now = adel_consensus::pow::miner::total_hashes();
+                        HASHRATE.store((now - last) / SAMPLE_SECS, Ordering::Relaxed);
+                        last = now;
+                    }
+                    _ = shutdown.changed() => break,
+                }
+            }
+        });
+    }
+
     tokio::spawn(async move {
         loop {
             // ── 1. Read tip ─────────────────────────────────────────────────
-            let tip = tip_rx.borrow().clone();
+            // Mark the current value as seen, then read the store itself so
+            // the template is never built on a stale parent.
+            tip_rx.borrow_and_update();
+            let tip = crate::node::read_tip(&store);
             let next_height = tip.height + 1;
             let reward      = block_reward(next_height);
 
@@ -88,20 +120,28 @@ pub fn spawn_miner(
             );
 
             // ── 3. Select mempool transactions ───────────────────────────────
-            let txs = mempool.select_transactions(MAX_BLOCK_SIZE, Some(coinbase));
+            mempool.revalidate(next_height, &*store);
+            // Leave room for the header and framing.
+            let mut txs = mempool.select_transactions(MAX_BLOCK_SIZE - 4096, Some(coinbase));
+            // The coinbase may claim the miner's share of the fees.
+            let fees = txs.iter().skip(1).fold(0u64, |a, t| a.saturating_add(t.fee_miner()));
+            if let Some(out) = txs.first_mut().and_then(|cb| cb.outputs.first_mut()) {
+                out.amount = out.amount.saturating_add(fees);
+            }
 
             // ── 4. Merkle root + header ──────────────────────────────────────
-            let tx_hashes: Vec<Hash256> = txs.iter().map(|tx| tx.txid()).collect();
-            let merkle_root = compute_merkle_root(&tx_hashes);
+            let merkle_root = Block::merkle_root_of(&txs);
 
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64;
+            // Consensus requires timestamp > median time past.
+            let now_ms = now_ms.max(tip.median_time_past + 1);
 
             let header = BlockHeader::new_pow(
                 tip.prev_hash,
-                merkle_root.0,
+                merkle_root,
                 now_ms,
                 next_height,
                 tip.difficulty,
@@ -109,7 +149,7 @@ pub fn spawn_miner(
 
             let config = MinerConfig {
                 num_threads: num_threads.clamp(1, 64),
-                key_block_hash: Hash256::ZERO,
+                key_block_hash: tip.seed_hash,
             };
 
             // ── 5. Mine (cancellable) ────────────────────────────────────────
@@ -145,8 +185,6 @@ pub fn spawn_miner(
                 validator_signatures: vec![],
             };
 
-            HASHRATE.store(mine_result.hashrate_hps as u64, Ordering::Relaxed);
-
             info!(
                 height   = next_height,
                 nonce    = mine_result.nonce,
@@ -155,18 +193,23 @@ pub fn spawn_miner(
                 "block mined"
             );
 
-            // Persist first.
-            if let Err(e) = store.insert_block(&block) {
-                warn!("insert mined block: {e}");
-                continue;
+            // Validated and stored by the same path as a block from a peer.
+            match store.accept_block(&block, unix_now_ms()) {
+                Ok(Accepted::Tip { connected, disconnected }) => {
+                    let mined = MinedBlock {
+                        block,
+                        connected,
+                        disconnected,
+                        hashrate: mine_result.hashrate_hps,
+                        total_hashes: mine_result.total_hashes,
+                    };
+                    if result_tx.send(mined).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(_) => info!(height = next_height, "mined block lost the race"),
+                Err(e) => warn!(height = next_height, "mined block rejected: {e}"),
             }
-
-            // Send to main loop for mempool cleanup and broadcast.
-            let _ = result_tx.try_send(MinedBlock {
-                block,
-                hashrate: mine_result.hashrate_hps,
-                total_hashes: mine_result.total_hashes,
-            });
         }
 
         HASHRATE.store(0, Ordering::Relaxed);
@@ -174,4 +217,11 @@ pub fn spawn_miner(
     });
 
     result_rx
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }

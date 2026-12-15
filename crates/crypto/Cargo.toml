@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-crypto"
+name        = "adel-crypto"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -8,7 +8,7 @@ description = "Post-quantum cryptography: Dilithium3, ML-KEM-768, BLAKE3"
 
 [dependencies]
 # Internal
-bgd-core           = { workspace = true }
+adel-core           = { workspace = true }
 
 # Post-quantum
 pqcrypto-dilithium = { workspace = true }

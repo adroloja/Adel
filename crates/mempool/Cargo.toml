@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-mempool"
+name        = "adel-mempool"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -7,12 +7,13 @@ license.workspace    = true
 description = "Transaction mempool with fee-rate ordering and RBF"
 
 [dependencies]
-bgd-core    = { workspace = true }
-bgd-crypto  = { workspace = true }
+adel-core    = { workspace = true }
+adel-consensus = { workspace = true }
 serde       = { workspace = true }
 thiserror   = { workspace = true }
 tracing     = { workspace = true }
 parking_lot = { workspace = true }
 
 [dev-dependencies]
+adel-crypto = { workspace = true }
 tokio = { workspace = true }

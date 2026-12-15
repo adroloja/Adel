@@ -8,9 +8,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 
-use bgd_core::{
+use adel_core::{
     block::{Block, BlockHeader},
-    merkle::compute_merkle_root,
     params::{genesis_difficulty_target, INITIAL_BLOCK_REWARD},
     transaction::{CoinbaseData, Transaction, TxFlags},
     U256,
@@ -19,7 +18,7 @@ use bgd_core::{
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-genesis-gen", about = "Adel genesis block generator")]
+#[command(name = "adel-genesis-gen", about = "Adel genesis block generator")]
 struct Cli {
     /// Timestamp in milliseconds (default: current time)
     #[arg(long)]
@@ -81,8 +80,8 @@ fn build_genesis_block(
     let coinbase = Transaction {
         version: Transaction::VERSION,
         flags: TxFlags::COINBASE,
-        inputs: vec![bgd_core::transaction::TxInput::coinbase()],
-        outputs: vec![bgd_core::transaction::TxOutput::new(INITIAL_BLOCK_REWARD, miner_hash)],
+        inputs: vec![adel_core::transaction::TxInput::coinbase()],
+        outputs: vec![adel_core::transaction::TxOutput::new(INITIAL_BLOCK_REWARD, miner_hash)],
         lock_time: 0,
         fee: 0,
         signatures: vec![],
@@ -95,10 +94,7 @@ fn build_genesis_block(
     // For testnet we use the same genesis difficulty (both are easy to mine)
     let difficulty_target: U256 = genesis_difficulty_target();
 
-    // Compute merkle root from the single coinbase tx
-    let tx_ids = vec![coinbase.txid()];
-    let merkle_root_hash = compute_merkle_root(&tx_ids);
-    let merkle_root: [u8; 32] = merkle_root_hash.0;
+    let merkle_root = Block::merkle_root_of(std::slice::from_ref(&coinbase));
 
     let header = BlockHeader::new_pow(
         [0u8; 32],        // prev_hash (genesis has no parent)
@@ -145,7 +141,7 @@ fn main() -> Result<()> {
     println!("  {:<16} {}", "Message:", cli.message);
     println!("  {:<16} {}", "Miner:", miner_hex);
     println!(
-        "  {:<16} {:.8} ADL",
+        "  {:<16} {:.8} ADEL",
         "Reward:",
         INITIAL_BLOCK_REWARD as f64 / 100_000_000.0
     );

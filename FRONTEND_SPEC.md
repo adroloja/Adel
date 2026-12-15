@@ -1,7 +1,7 @@
-# BITGOLD — Frontend Specification for AI Designer
+# ADEL — Frontend Specification for AI Designer
 
 > This document contains everything needed to build the public-facing website and block
-> explorer for the BITGOLD cryptocurrency. Read it completely before writing any code.
+> explorer for the ADEL cryptocurrency. Read it completely before writing any code.
 
 ---
 
@@ -22,22 +22,22 @@
 
 ## 1. Project Overview
 
-**BITGOLD (BTG)** is a post-quantum cryptocurrency written in Rust.
+**ADEL** is a post-quantum cryptocurrency written in Rust.
 
 | Property | Value |
 |---|---|
-| Ticker | BTG |
-| Max supply | 21,000,000 BTG |
-| Unit | 1 BTG = 100,000,000 satoshis |
+| Ticker | ADEL |
+| Max supply | 17,000,000 ADEL |
+| Unit | 1 ADEL = 100,000,000 satoshis |
 | Block time | 30 seconds |
-| Block reward | 50 BTG (halves every 210,000 blocks) |
+| Block reward | 4.31253168 ADEL (halves every 2,102,400 blocks ≈ 2 years; ends at block 8,409,600 ≈ 8 years) |
 | Difficulty adjustment | Every 144 blocks (~72 min) |
 | BFT finality | Every 5 blocks (~2.5 min) |
 | Consensus Phase 1 | PoW (RandomX) |
-| Consensus Phase 2 | PoS (when 21M BTG mined) |
+| Consensus Phase 2 | PoS (after block 8,409,600, all 17M ADEL mined) |
 | Signature algorithm | CRYSTALS-Dilithium3 (post-quantum) |
 | Hash function | BLAKE3 |
-| Address prefix | `btg1…` (mainnet), `tbtg1…` (testnet) |
+| Address prefix | `adel1…` (mainnet), `tadel1…` (testnet) |
 | Address encoding | Bech32m |
 | Fee | Minimum 1 satoshi; 30% of fee burned |
 | P2P port | 30333 |
@@ -55,7 +55,7 @@ Internet → nginx (port 80/443) → static files  (HTML/CSS/JS)
                                → /api  (proxy to 127.0.0.1:8332)
 ```
 
-The BITGOLD node runs on the VPS at `127.0.0.1:8332`. It is **never exposed directly to the
+The ADEL node runs on the VPS at `127.0.0.1:8332`. It is **never exposed directly to the
 internet**. nginx acts as a reverse proxy: all frontend calls go to `/api`, and nginx forwards
 them to `http://127.0.0.1:8332`.
 
@@ -63,10 +63,10 @@ them to `http://127.0.0.1:8332`.
 
 | URL | Content |
 |---|---|
-| `https://bitgold.example.com/` | Landing page |
-| `https://bitgold.example.com/explorer/` | Block explorer |
-| `https://bitgold.example.com/api` | RPC proxy (POST only) |
-| `https://bitgold.example.com/api/health` | Health check (GET) |
+| `https://adel.example.com/` | Landing page |
+| `https://adel.example.com/explorer/` | Block explorer |
+| `https://adel.example.com/api` | RPC proxy (POST only) |
+| `https://adel.example.com/api/health` | Health check (GET) |
 
 ### Making an API call from JavaScript
 
@@ -203,7 +203,7 @@ Returns overall chain state.
 
 ```json
 {
-  "chain":           "bitgold",
+  "chain":           "adel",
   "blocks":          4821,
   "best_block_hash": "a3f1c2d4e5b6...",
   "difficulty":      "003fffff...",
@@ -215,7 +215,7 @@ Returns overall chain state.
 
 | Field | Type | Notes |
 |---|---|---|
-| `chain` | string | Always `"bitgold"` |
+| `chain` | string | Always `"adel"` |
 | `blocks` | u64 | Current best height |
 | `best_block_hash` | string hex-32 | Tip block hash |
 | `difficulty` | string hex-32 | Current difficulty target as big-endian hex U256 |
@@ -227,22 +227,23 @@ Returns overall chain state.
 To compute the displayed supply, use this formula client-side based on `blocks`:
 
 ```js
-// Client-side supply estimation (approximate)
+// Client-side supply estimation (exact, in ADEL) for `height` blocks mined (0..height)
 function estimatedSupply(height) {
-  // 50 BTG per block for the first 210,000 blocks
-  // Halves every 210,000 blocks, max 21M
-  const HALVING = 210_000;
-  const INITIAL = 50;
-  let supply = 0;
-  let reward = INITIAL;
-  let remaining = height;
-  while (remaining > 0 && reward > 0) {
-    const inEpoch = Math.min(remaining, HALVING);
-    supply += inEpoch * reward;
-    remaining -= inEpoch;
-    reward /= 2;
+  // 4 eras of 2,102,400 blocks (~2 years each); reward halves each era.
+  const HALVING = 2_102_400;
+  const ERAS = 4;
+  const INITIAL_SATS = 431_253_168n;
+  const FINAL_BONUS_SATS = 11_744_000n;      // paid on block 8,409,599
+  const END = HALVING * ERAS;                 // 8,409,600
+  let sats = 0n;
+  for (let era = 0; era < ERAS; era++) {
+    const start = era * HALVING;
+    if (start >= height) break;
+    const blocks = Math.min(height, start + HALVING) - start;
+    sats += (INITIAL_SATS >> BigInt(era)) * BigInt(blocks);
   }
-  return Math.min(supply, 21_000_000);
+  if (height >= END) sats += FINAL_BONUS_SATS; // total = exactly 17,000,000 ADEL
+  return Number(sats) / 1e8;
 }
 ```
 
@@ -347,7 +348,7 @@ Returns list of txids in the mempool, ordered by fee rate (highest first).
 Returns the confirmed balance of an address.
 
 **⚠️ IMPORTANT:** This method takes a **20-byte hex address** (40 hex chars),
-NOT a bech32 string like `btg1…`. You must decode the bech32 address first
+NOT a bech32 string like `adel1…`. You must decode the bech32 address first
 (see Section 5 for how to do this).
 
 **Request:**
@@ -463,7 +464,7 @@ Returns current mining statistics.
 
 ### 3.13 `getvalidators`
 
-Returns all PoS validators (only relevant once supply reaches 21M BTG).
+Returns all PoS validators (only relevant once emission ends at block 8,409,600).
 
 **Request:**
 ```json
@@ -548,7 +549,7 @@ The transaction detail page should only show:
 
 ### 4.4 Address endpoints need 20-byte hex, not bech32
 
-If a user searches for `btg1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`, you must:
+If a user searches for `adel1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`, you must:
 1. Decode the bech32m address to extract the 20-byte witness program
 2. Encode those 20 bytes as a 40-char hex string
 3. Pass THAT hex string to `getaddressbalance`, `getaddressutxos`, `getaddresstxs`
@@ -564,7 +565,7 @@ function shown in Section 3.4.
 ### 4.6 `miner` field in `getblock` is a 20-byte hex, not bech32
 
 To show a user-friendly address, convert it with bech32m encoding:
-`hex20bytes → bech32m encode with HRP "btg"`.
+`hex20bytes → bech32m encode with HRP "adel"`.
 
 ### 4.7 Rate limiting
 
@@ -573,19 +574,19 @@ per endpoint. Use a 30-second auto-refresh interval for live data.
 
 ### 4.8 Amounts are always in satoshis (u64 / i64)
 
-To display as BTG: `amount / 100_000_000`. Always show 8 decimal places.
-Example: `500000000` → `"5.00000000 BTG"`
+To display as ADEL: `amount / 100_000_000`. Always show 8 decimal places.
+Example: `500000000` → `"5.00000000 ADEL"`
 
 ---
 
 ## 5. Address Format Explained
 
-BITGOLD uses **Bech32m** encoding (same as Bitcoin's segwit v1/taproot).
+ADEL uses **Bech32m** encoding (same as Bitcoin's segwit v1/taproot).
 
-- Mainnet HRP: `btg`
-- Testnet HRP: `tbtg`
+- Mainnet HRP: `adel`
+- Testnet HRP: `tadel`
 - Payload: 20 bytes (BLAKE3 hash of the Dilithium3 public key)
-- Full address example: `btg1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`
+- Full address example: `adel1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`
 
 ### Bech32m decode in JavaScript
 
@@ -596,7 +597,7 @@ import { bech32m } from '@scure/base';
 
 function bech32ToHex20(addr) {
   const { prefix, words } = bech32m.decode(addr);
-  if (prefix !== 'btg' && prefix !== 'tbtg') throw new Error('Wrong prefix');
+  if (prefix !== 'adel' && prefix !== 'tadel') throw new Error('Wrong prefix');
   const bytes = bech32m.fromWords(words);
   if (bytes.length !== 20) throw new Error('Expected 20-byte address');
   return bytes.map(b => b.toString(16).padStart(2,'0')).join('');
@@ -630,7 +631,7 @@ function bech32mDecode(str) {
 
 function addrToHex20(addr) {
   const { hrp, bytes } = bech32mDecode(addr);
-  if (hrp !== 'btg' && hrp !== 'tbtg') throw new Error('Not a BTG address');
+  if (hrp !== 'adel' && hrp !== 'tadel') throw new Error('Not a ADEL address');
   if (bytes.length !== 20) throw new Error('Expected 20-byte address');
   return bytes.map(b => b.toString(16).padStart(2,'0')).join('');
 }
@@ -643,7 +644,7 @@ function hex20ToAddr(hex20) {
   const bytes = hex20.match(/.{2}/g).map(h => parseInt(h, 16));
   // bech32m encode (use @scure/base)
   const words = bech32m.toWords(bytes);
-  return bech32m.encode('btg', words);
+  return bech32m.encode('adel', words);
 }
 ```
 
@@ -659,7 +660,7 @@ Marketing + network status page. Entry point for newcomers.
 1. **Hero** — Name, tagline, CTA buttons (Download, Explorer, GitHub)
 2. **Live Network Stats** (auto-refresh 30s) — block height, supply, hashrate, phase
 3. **Features** — 4 cards: Post-Quantum Security, Fast Finality, Ultra-Low Fees, Fair Launch
-4. **Tokenomics** — Supply pie chart or bar, halving schedule table
+4. **Tokenomics** — Supply pie chart or bar, halving schedule table (4 eras × 2 years)
 5. **Quick Start** — Tab panel: Windows / Linux / macOS / Raspberry Pi
 6. **Download** — Buttons for all 4 platforms linking to GitHub releases
 7. **Bootstrap Node** — Show the multiaddr `/ip4/217.160.248.238/tcp/30333` with copy button
@@ -704,13 +705,13 @@ function formatHashrate(hps) {
 | `#/blocks` | Paginated full block list |
 | `#/block/<hash_or_height>` | Block detail |
 | `#/tx/<txid>` | Transaction detail |
-| `#/address/<btg1...>` | Address detail |
+| `#/address/<adel1...>` | Address detail |
 
 ### 7.1 Explorer Home
 
 **Stats strip** (auto-refresh 30s):
 - Block Height → `getchaininfo.blocks`
-- Supply (computed) → `estimatedSupply(height)` + ` / 21,000,000 BTG`
+- Supply (computed) → `estimatedSupply(height)` + ` / 17,000,000 ADEL`
 - Hashrate → `getmininginfo.network_hashps`
 - Pending Txs → `getmempoolinfo.tx_count`
 - Phase → `getchaininfo.phase`
@@ -764,7 +765,7 @@ Display all fields from `BlockInfo`:
 - Confirmations
 - Previous block (clickable hash)
 - Merkle root (full hex)
-- Miner (convert hex20 → btg1... bech32 address, clickable → goes to address page)
+- Miner (convert hex20 → adel1... bech32 address, clickable → goes to address page)
 
 **Transaction list:** Show only "This block contains N transaction(s).
 Transaction lookup via txid is available through the search bar." with a note box.
@@ -779,14 +780,14 @@ Since this returns binary hex that cannot be decoded client-side, show:
 - TXID (full, monospace, copy button)
 - Status: "Confirmed" (if the method returns without error) or "Not Found"
 - Message: "Full transaction details are available via RPC CLI:
-  `btg getrawtransaction <txid>`"
+  `adel getrawtransaction <txid>`"
 - Link back to explorer home
 
 Also check mempool: `await rpc('getmempool')` → if txid is in the list → show "Unconfirmed (in mempool)"
 
 ### 7.5 Address Detail Page
 
-1. Extract input from route: the bech32 address `btg1...`
+1. Extract input from route: the bech32 address `adel1...`
 2. Decode to hex20 using `addrToHex20(addr)`
 3. Fetch in parallel:
    - `getaddressbalance([hex20])` → confirmed balance
@@ -794,15 +795,15 @@ Also check mempool: `await rpc('getmempool')` → if txid is in the list → sho
    - `getaddresstxs([hex20, 100])` → tx history
 
 **Balance card:**
-- Confirmed balance: `confirmed / 1e8` BTG
+- Confirmed balance: `confirmed / 1e8` ADEL
 - Unconfirmed: always 0 (not tracked yet)
 - UTXO count
 
 **UTXO table:**
-Columns: TxID (clickable, truncated) | Output Index | Amount (BTG)
+Columns: TxID (clickable, truncated) | Output Index | Amount (ADEL)
 
 **Transaction History table:**
-Columns: TxID (clickable, truncated) | Block Height | Delta (+ green / − red, in BTG)
+Columns: TxID (clickable, truncated) | Block Height | Delta (+ green / − red, in ADEL)
 
 ### 7.6 Search Logic
 
@@ -829,8 +830,8 @@ async function search(query) {
     return;
   }
 
-  // btg1... address
-  if (/^(btg1|tbtg1)/i.test(query)) {
+  // adel1... address
+  if (/^(adel1|tadel1)/i.test(query)) {
     navigate('#/address/' + query);
     return;
   }
@@ -888,7 +889,7 @@ a3f1c2d4…9abcdef0  [⎘]
 
 **Amount display:** Always 8 decimal places.
 ```
-5.00000000 BTG
+5.00000000 ADEL
 ```
 
 **Time display:** Two formats:
@@ -934,7 +935,7 @@ web/
 ├── explorer/
 │   └── index.html              ← Block explorer (replace existing)
 └── assets/
-    ├── logo.svg                ← Simple BTG logo (hexagon + text)
+    ├── logo.svg                ← Simple ADEL logo (hexagon + text)
     └── favicon.ico             ← 16x16, 32x32 favicon
 ```
 
@@ -954,13 +955,13 @@ web/
 ## 10. Nginx Config
 
 This is the complete nginx server block to deploy on the VPS.
-Place at `/etc/nginx/sites-available/bitgold` and symlink to `sites-enabled/`.
+Place at `/etc/nginx/sites-available/adel` and symlink to `sites-enabled/`.
 
 ```nginx
 server {
     listen 80;
     listen [::]:80;
-    server_name bitgold.example.com;        # ← replace with real domain
+    server_name adel.example.com;        # ← replace with real domain
 
     # Redirect HTTP → HTTPS (after certbot)
     return 301 https://$host$request_uri;
@@ -969,15 +970,15 @@ server {
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name bitgold.example.com;        # ← replace with real domain
+    server_name adel.example.com;        # ← replace with real domain
 
     # SSL (managed by certbot)
-    ssl_certificate     /etc/letsencrypt/live/bitgold.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/bitgold.example.com/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/adel.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/adel.example.com/privkey.pem;
     include             /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam         /etc/letsencrypt/ssl-dhparams.pem;
 
-    root /var/www/bitgold;
+    root /var/www/adel;
     index index.html;
 
     # ── Static files ────────────────────────────────────────────────────────
@@ -1000,15 +1001,6 @@ server {
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header   X-Forwarded-Proto $scheme;
 
-        # CORS for browser requests
-        add_header Access-Control-Allow-Origin  "*" always;
-        add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
-        add_header Access-Control-Allow-Headers "Content-Type, Authorization" always;
-
-        if ($request_method = OPTIONS) {
-            return 204;
-        }
-
         # Rate limit from nginx side too (belt and suspenders)
         limit_req zone=rpc burst=20 nodelay;
     }
@@ -1027,18 +1019,18 @@ server {
 
 ```bash
 # 1. Copy web files to VPS
-scp -r web/* root@217.160.248.238:/var/www/bitgold/
+scp -r web/* root@217.160.248.238:/var/www/adel/
 
 # 2. Create nginx config
-nano /etc/nginx/sites-available/bitgold
-ln -s /etc/nginx/sites-available/bitgold /etc/nginx/sites-enabled/
+nano /etc/nginx/sites-available/adel
+ln -s /etc/nginx/sites-available/adel /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
 
 # 3. Get SSL certificate (replace with real domain)
-certbot --nginx -d bitgold.example.com
+certbot --nginx -d adel.example.com
 
 # 4. Verify
-curl https://bitgold.example.com/api/health
+curl https://adel.example.com/api/health
 ```
 
 ---
@@ -1069,7 +1061,7 @@ curl https://bitgold.example.com/api/health
 | `getblock` | `[hashOrHeight: string]` | `BlockInfo` |
 | `getchaininfo` | — | `ChainInfo` |
 | `getrawtransaction` | `[txid: string]` | `string` (hex blob) |
-| `sendrawtransaction` | `[rawHex, pubkeys?]` | `string` (txid hex) |
+| `sendrawtransaction` | `[rawHex]` | `string` (txid hex) |
 | `getmempoolinfo` | — | `MempoolInfoRpc` |
 | `getmempool` | — | `string[]` (txids) |
 | `getaddressbalance` | `[hex20: string]` | `BalanceInfo` |
@@ -1100,4 +1092,4 @@ Do not try to call them. Work around them as described.
 
 ---
 
-*BITGOLD Frontend Specification — v1.0 — 2026-03-18*
+*ADEL Frontend Specification — v1.0 — 2026-03-18*

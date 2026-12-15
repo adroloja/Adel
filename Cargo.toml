@@ -21,20 +21,20 @@ version      = "0.1.0"
 edition      = "2021"
 authors      = ["Adel Developers <dev@adel.network>"]
 license      = "MIT OR Apache-2.0"
-repository   = "https://github.com/adel/adel"
+repository   = "https://github.com/adroloja/Bitgold"
 rust-version = "1.82"
 
 # ── Shared dependency versions ──────────────────────────────────────────────
 [workspace.dependencies]
 # Internal crates
-bgd-core      = { path = "crates/core" }
-bgd-crypto    = { path = "crates/crypto" }
-bgd-consensus = { path = "crates/consensus" }
-bgd-network   = { path = "crates/network" }
-bgd-mempool   = { path = "crates/mempool" }
-bgd-storage   = { path = "crates/storage" }
-bgd-wallet    = { path = "crates/wallet" }
-bgd-rpc       = { path = "crates/rpc" }
+adel-core      = { path = "crates/core" }
+adel-crypto    = { path = "crates/crypto" }
+adel-consensus = { path = "crates/consensus" }
+adel-network   = { path = "crates/network" }
+adel-mempool   = { path = "crates/mempool" }
+adel-storage   = { path = "crates/storage" }
+adel-wallet    = { path = "crates/wallet" }
+adel-rpc       = { path = "crates/rpc" }
 
 # Post-quantum cryptography
 pqcrypto-dilithium = "0.5"
@@ -96,6 +96,8 @@ csv          = "1"
 
 # ── Release profile ──────────────────────────────────────────────────────────
 [profile.release]
+# A missed overflow must stop the node, not create money.
+overflow-checks = true
 opt-level     = 3
 lto           = "thin"
 codegen-units = 1

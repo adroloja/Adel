@@ -1,5 +1,5 @@
 [package]
-name        = "bgd-network"
+name        = "adel-network"
 version.workspace    = true
 edition.workspace    = true
 authors.workspace    = true
@@ -7,8 +7,8 @@ license.workspace    = true
 description = "P2P networking layer using libp2p"
 
 [dependencies]
-bgd-core   = { workspace = true }
-bgd-crypto = { workspace = true }
+adel-core   = { workspace = true }
+adel-crypto = { workspace = true }
 libp2p     = { workspace = true, features = ["ping"] }
 tokio      = { workspace = true }
 serde      = { workspace = true }

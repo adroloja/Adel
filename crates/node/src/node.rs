@@ -2,10 +2,10 @@
 //!
 //! ## Startup sequence
 //!
-//! 1. Open RocksDB (`bgd-storage`).
+//! 1. Open RocksDB (`adel-storage`).
 //! 2. If `chain_height == 0`, insert the hardcoded genesis block.
 //! 3. Create the `Mempool`.
-//! 4. Build and start the libp2p `SwarmManager` (`bgd-network`).
+//! 4. Build and start the libp2p `SwarmManager` (`adel-network`).
 //! 5. Connect to configured bootstrap peers.
 //! 6. If `mining.enabled`, spawn the mining background task.
 //! 7. If `rpc.enabled`, start the JSON-RPC HTTP server.
@@ -18,13 +18,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bgd_consensus::pow::verify_pow;
-use bgd_core::params::genesis_difficulty_target;
-use bgd_core::transaction::TxId;
-use bgd_mempool::{Mempool, TxSubmission, UtxoView};
-use bgd_network::{NetworkConfig, NetworkEvent, SwarmManager};
-use bgd_rpc::{NodeContext, RpcServer};
-use bgd_storage::ChainStore;
+use adel_consensus::{next_block_params, RANDOMX_ENABLED};
+use adel_core::{
+    error::{AdelError, ValidationError},
+    params::genesis_difficulty_target,
+    Block, Hash256,
+};
+use adel_mempool::{Mempool, MempoolError};
+use adel_network::{
+    NetworkConfig, NetworkEvent, SwarmManager, Verdict, MAX_SYNC_RESPONSE_BYTES,
+};
+use adel_rpc::{context::TipChange, NodeContext, RpcServer};
+use adel_storage::{Accepted, ChainStore};
 use tokio::{
     sync::{mpsc, watch},
     time::interval,
@@ -54,26 +59,43 @@ impl Node {
         let start = Instant::now();
         let cfg   = &self.config;
 
-        // ── 1. Storage ────────────────────────────────────────────────────────
-        std::fs::create_dir_all(&cfg.storage.db_path)?;
-        let store = Arc::new(ChainStore::open(&cfg.storage.db_path)?);
-
-        // ── 2. Genesis block ──────────────────────────────────────────────────
-        if store.get_chain_height() == 0 {
-            info!("no blocks found — inserting genesis block");
-            let genesis = build_genesis([0u8; 20], None);
-            store.insert_block(&genesis)?;
-            let hash_hex = hex::encode(genesis.hash());
-            info!(hash = %hash_hex, "genesis block inserted");
-        } else {
-            info!(height = store.get_chain_height(), "chain resumed");
+        // Refuse unsafe or useless settings before touching anything.
+        let coinbase_hash = cfg.coinbase_hash()?;
+        let auth_token = Some(cfg.rpc.auth_token.clone()).filter(|t| !t.is_empty());
+        if cfg.rpc.enabled && auth_token.is_none() {
+            let loopback = cfg.rpc.listen_addr
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|a| a.ip().is_loopback());
+            anyhow::ensure!(
+                loopback,
+                "rpc.listen_addr {} is not a loopback address: set rpc.auth_token",
+                cfg.rpc.listen_addr
+            );
         }
 
+        // ── 1. Storage ────────────────────────────────────────────────────────
+        std::fs::create_dir_all(&cfg.storage.db_path)?;
+        let store = Arc::new(ChainStore::open(&cfg.storage.db_path, cfg.chain_id())?);
+
+        // ── 1b. Consensus build check ─────────────────────────────────────────
+        if !RANDOMX_ENABLED {
+            anyhow::bail!(
+                "this binary was built without RandomX (feature `adel-consensus/pow`); \
+                 it cannot validate or mine blocks on the ADEL network. \
+                 Rebuild with default features (requires cmake and a C++ compiler)."
+            );
+        }
+
+        // ── 2. Genesis block ──────────────────────────────────────────────────
+        let genesis = build_genesis([0u8; 20], cfg.testnet);
+        store.init_genesis(&genesis)?;
+        info!(height = store.get_chain_height(), genesis = %hex::encode(genesis.hash()), "chain ready");
+
         // ── 3. Mempool ────────────────────────────────────────────────────────
-        let mempool = Arc::new(Mempool::new());
+        let mempool = Arc::new(Mempool::new(cfg.chain_id()));
 
         // ── 4. P2P network ────────────────────────────────────────────────────
-        let net_cfg = build_network_config(cfg);
+        let net_cfg = build_network_config(cfg)?;
         let swarm = Arc::new(
             SwarmManager::start(net_cfg).await
                 .map_err(|e| anyhow::anyhow!("network start: {e}"))?
@@ -113,11 +135,14 @@ impl Node {
         let mut mine_rx: Option<mpsc::Receiver<crate::miner::MinedBlock>> = None;
         if cfg.mining.enabled {
             let threads = cfg.mining_threads();
-            info!(threads, coinbase = %hex::encode(cfg.coinbase_hash()), "starting miner");
+            info!(threads, coinbase = %hex::encode(coinbase_hash), "starting miner");
+            if coinbase_hash == [0u8; 20] {
+                warn!("no coinbase address: every mining reward will be burned");
+            }
             let rx = spawn_miner(
                 Arc::clone(&store),
                 Arc::clone(&mempool),
-                cfg.coinbase_hash(),
+                coinbase_hash,
                 threads,
                 tip_rx.clone(),
                 shutdown_rx.clone(),
@@ -126,12 +151,32 @@ impl Node {
         }
 
         // ── 8. RPC server ─────────────────────────────────────────────────────
+        let (tip_change_tx, mut tip_change_rx) = mpsc::channel::<TipChange>(16);
         if cfg.rpc.enabled {
             let mut ctx = NodeContext::new(
                 Arc::clone(&store),
                 Arc::clone(&mempool),
             );
             ctx.swarm = Some(Arc::clone(&swarm));
+            ctx.auth_token = auth_token.clone();
+            ctx.tip_changes = Some(tip_change_tx.clone());
+            // Mirror the miner's live hashrate into the RPC context.
+            {
+                let rpc_hashrate = Arc::clone(&ctx.hashrate);
+                let mut shutdown = shutdown_rx.clone();
+                tokio::spawn(async move {
+                    let mut ticker = interval(Duration::from_secs(5));
+                    loop {
+                        tokio::select! {
+                            _ = ticker.tick() => rpc_hashrate.store(
+                                crate::miner::HASHRATE.load(std::sync::atomic::Ordering::Relaxed),
+                                std::sync::atomic::Ordering::Relaxed,
+                            ),
+                            _ = shutdown.changed() => break,
+                        }
+                    }
+                });
+            }
             let rpc_addr = cfg.rpc.listen_addr.clone();
             let mut rpc_shutdown = shutdown_rx.clone();
             tokio::spawn(async move {
@@ -189,31 +234,22 @@ impl Node {
 
                 // Mined block
                 Some(mined) = mine_event => {
-                    // Update mempool.
-                    let txids: Vec<_> = mined.block.transactions
-                        .iter()
-                        .map(|tx: &bgd_core::transaction::Transaction| tx.txid())
-                        .collect();
-                    mempool.on_block_confirmed(&txids);
-
-                    // Update tip watch → miner rebuilds template.
-                    let new_tip = read_tip(&store);
-                    tip_tx.send(new_tip).ok();
-
-                    // Broadcast to peers and update their view of our height.
-                    let swarm2 = Arc::clone(&swarm);
-                    let block = mined.block.clone();
-                    let h = mined.block.height();
-                    tokio::spawn(async move {
-                        let _ = swarm2.broadcast_block(block).await;
-                        let _ = swarm2.update_local_height(h).await;
-                    });
-
                     info!(
                         height   = mined.block.height(),
                         hashrate = mined.hashrate as u64,
+                        hashes   = mined.total_hashes,
                         "local block confirmed"
                     );
+                    let change = TipChange {
+                        connected: mined.connected,
+                        disconnected: mined.disconnected,
+                    };
+                    apply_tip_change(change, true, &store, &mempool, &swarm, &tip_tx);
+                }
+
+                // Block submitted over RPC
+                Some(change) = tip_change_rx.recv() => {
+                    apply_tip_change(change, true, &store, &mempool, &swarm, &tip_tx);
                 }
 
                 // TTL eviction
@@ -245,6 +281,50 @@ impl Node {
 
 // ── Event handlers ────────────────────────────────────────────────────────────
 
+/// Bring the mempool, miner and peers up to date after the tip moved.  Every
+/// source of blocks ends up here.
+fn apply_tip_change(
+    change:    TipChange,
+    broadcast: bool,
+    store:     &Arc<ChainStore>,
+    mempool:   &Arc<Mempool>,
+    swarm:     &Arc<SwarmManager>,
+    tip_tx:    &watch::Sender<ChainTip>,
+) {
+    let height = store.get_chain_height();
+    // Transactions from abandoned blocks go back to the pool if still valid.
+    let now = unix_now();
+    for block in &change.disconnected {
+        for tx in block.transactions.iter().skip(1) {
+            let _ = mempool.submit(tx.clone(), now, height + 1, &**store);
+        }
+    }
+    mempool.revalidate(height + 1, &**store);
+    tip_tx.send(read_tip(store)).ok();
+
+    let tip_block: Option<Block> = change.connected.into_iter().next_back().filter(|_| broadcast);
+    let swarm = Arc::clone(swarm);
+    tokio::spawn(async move {
+        if let Some(block) = tip_block {
+            let _ = swarm.broadcast_block(block).await;
+        }
+        let _ = swarm.update_local_height(height).await;
+    });
+}
+
+/// Tell gossipsub what to do with a message, without blocking the event loop.
+fn report(
+    swarm: &Arc<SwarmManager>,
+    from: libp2p::PeerId,
+    id: adel_network::GossipId,
+    verdict: Verdict,
+) {
+    let swarm = Arc::clone(swarm);
+    tokio::spawn(async move {
+        let _ = swarm.report_validation(from, id, verdict).await;
+    });
+}
+
 async fn handle_network_event(
     event:   NetworkEvent,
     store:   &Arc<ChainStore>,
@@ -253,97 +333,103 @@ async fn handle_network_event(
     tip_tx:  &watch::Sender<ChainTip>,
 ) {
     match event {
-        NetworkEvent::BlockGossip { from, block } => {
+        NetworkEvent::BlockGossip { from, message_id, block } => {
             let height = block.height();
-            let hash   = block.hash();
-            let current_height = store.get_chain_height();
-
-            // Only accept the block that extends our current tip.
-            // Reject anything behind or more than one step ahead — those are
-            // either stale rebroadcasts or an attempt to replace our chain.
-            if height != current_height + 1 {
-                debug!(from = %from, height, current = current_height, "ignoring out-of-order gossip block");
-                return;
-            }
-
-            // Verify the block connects to our best hash (prev_hash linkage).
-            if let Ok(Some(best)) = store.best_hash() {
-                if block.header.prev_hash != best.0 {
-                    warn!(from = %from, height, "gossip block prev_hash mismatch — ignoring");
-                    return;
+            let accepted = tokio::task::block_in_place(|| store.accept_block(&block, unix_now_ms()));
+            let verdict = match accepted {
+                Ok(Accepted::Tip { connected, disconnected }) => {
+                    info!(from = %from, height, hash = %hex::encode(block.hash()), "block accepted");
+                    let change = TipChange { connected, disconnected };
+                    // Gossipsub relays it once accepted; no re-publish needed.
+                    apply_tip_change(change, false, store, mempool, swarm, tip_tx);
+                    Verdict::Accept
                 }
-            }
-
-            // Quick structural PoW check (BLAKE3, no RandomX).
-            if let Err(e) = verify_pow(&block.header) {
-                warn!(from = %from, height, "invalid PoW: {e}");
-                return;
-            }
-
-            // Skip duplicate.
-            if store.get_block_by_height(height).ok().flatten()
-                .map(|b| b.hash() == hash).unwrap_or(false)
-            {
-                return;
-            }
-
-            match store.insert_block(&block) {
-                Ok(()) => {
-                    let txids: Vec<_> = block.transactions
-                        .iter()
-                        .map(|tx: &bgd_core::transaction::Transaction| tx.txid())
-                        .collect();
-                    mempool.on_block_confirmed(&txids);
-
-                    let new_tip = read_tip(store);
-                    tip_tx.send(new_tip).ok();
-
-                    info!(from = %from, height, hash = %hex::encode(hash), "block accepted");
-
-                    let swarm2 = Arc::clone(swarm);
-                    let blk = *block;
-                    tokio::spawn(async move {
-                        let _ = swarm2.broadcast_block(blk).await;
-                        let _ = swarm2.update_local_height(height).await;
-                    });
+                Ok(Accepted::SideChain) => Verdict::Accept,
+                Ok(Accepted::Duplicate) => Verdict::Ignore,
+                Err(AdelError::UnknownParent) => {
+                    debug!(from = %from, height, "orphan block, syncing from sender");
+                    let swarm = Arc::clone(swarm);
+                    tokio::spawn(async move { let _ = swarm.sync_from(from).await; });
+                    Verdict::Ignore
                 }
-                Err(e) => warn!(from = %from, height, "store block: {e}"),
-            }
-        }
-
-        NetworkEvent::TxGossip { from, tx, pubkeys } => {
-            let txid = tx.txid();
-            let utxo_view = StoreUtxoView(Arc::clone(store));
-            let now = unix_now();
-            match mempool.submit(TxSubmission { tx: tx.clone(), pubkeys: pubkeys.clone() }, now, &utxo_view) {
-                Ok(_) => {
-                    debug!(from = %from, txid = %txid, "tx gossip accepted into mempool");
-                    // Re-broadcast so peers that haven't seen it yet receive it.
-                    let swarm2 = Arc::clone(swarm);
-                    tokio::spawn(async move { let _ = swarm2.broadcast_tx(tx, pubkeys).await; });
+                // Clocks differ between honest nodes.
+                Err(AdelError::Validation(ValidationError::InvalidTimestamp(e))) => {
+                    debug!(from = %from, height, "block timestamp: {e}");
+                    Verdict::Ignore
+                }
+                Err(AdelError::Validation(e)) => {
+                    warn!(from = %from, height, "invalid block: {e}");
+                    Verdict::Reject
                 }
                 Err(e) => {
-                    debug!(from = %from, txid = %txid, err = %e, "tx gossip rejected");
+                    debug!(from = %from, height, "block not stored: {e}");
+                    Verdict::Ignore
                 }
-            }
+            };
+            report(swarm, from, message_id, verdict);
         }
 
-        NetworkEvent::SyncBlock { block } => {
-            if let Err(e) = store.insert_block(&block) {
-                warn!(height = block.height(), "IBD insert: {e}");
-            } else {
-                debug!(height = block.height(), "IBD block stored");
+        NetworkEvent::TxGossip { from, message_id, tx } => {
+            let next_height = store.get_chain_height() + 1;
+            let verdict = match mempool.submit(tx, unix_now(), next_height, &**store) {
+                Ok(txid) => {
+                    debug!(from = %from, txid = %txid, "tx gossip accepted into mempool");
+                    Verdict::Accept
+                }
+                // Penalise only what no honest node could have relayed.
+                Err(MempoolError::Invalid(AdelError::Validation(
+                    e @ (ValidationError::InvalidSignature
+                    | ValidationError::RecipientMismatch
+                    | ValidationError::SignatureCountMismatch { .. }),
+                ))) => {
+                    debug!(from = %from, "invalid tx: {e}");
+                    Verdict::Reject
+                }
+                Err(e) => {
+                    debug!(from = %from, err = %e, "tx gossip rejected");
+                    Verdict::Ignore
+                }
+            };
+            report(swarm, from, message_id, verdict);
+        }
+
+        NetworkEvent::SyncBlock { from, block } => {
+            let height = block.height();
+            let accepted = tokio::task::block_in_place(|| store.accept_block(&block, unix_now_ms()));
+            match accepted {
+                Ok(Accepted::Tip { connected, disconnected }) => {
+                    let change = TipChange { connected, disconnected };
+                    apply_tip_change(change, false, store, mempool, swarm, tip_tx);
+                }
+                Ok(_) => {}
+                Err(e @ AdelError::Validation(_)) => {
+                    warn!(from = %from, height, "IBD block rejected: {e}");
+                    let swarm = Arc::clone(swarm);
+                    tokio::spawn(async move { let _ = swarm.penalize(from).await; });
+                }
+                Err(e) => debug!(height, "IBD block not stored: {e}"),
             }
         }
 
         NetworkEvent::BlocksRequested { peer_id, start_height, max_count, request_id } => {
-            let end = start_height + max_count as u64;
-            let mut blocks = Vec::with_capacity(max_count as usize);
+            const MAX_SERVE: u16 = 200;
+            let end = start_height.saturating_add(u64::from(max_count.min(MAX_SERVE)));
+            let mut blocks = Vec::new();
+            let mut bytes = 0usize;
             for h in start_height..end {
                 match store.get_block_by_height(h) {
-                    Ok(Some(b)) => blocks.push(b),
-                    Ok(None)    => break,
-                    Err(e)      => { warn!(h, "serve blocks: {e}"); break; }
+                    Ok(Some(b)) => {
+                        bytes = bytes.saturating_add(b.approx_size());
+                        if bytes > MAX_SYNC_RESPONSE_BYTES {
+                            break;
+                        }
+                        blocks.push(b);
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        warn!(h, "serve blocks: {e}");
+                        break;
+                    }
                 }
             }
             debug!(from = %peer_id, start_height, served = blocks.len(), "serving sync");
@@ -377,38 +463,92 @@ async fn handle_network_event(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-fn read_tip(store: &ChainStore) -> ChainTip {
-    let height    = store.get_chain_height();
-    let prev_hash = store
-        .best_hash()
-        .ok()
-        .flatten()
-        .map(|h| h.0)
-        .unwrap_or([0u8; 32]);
-    ChainTip { height, prev_hash, difficulty: genesis_difficulty_target() }
+pub(crate) fn read_tip(store: &ChainStore) -> ChainTip {
+    let height = store.get_chain_height();
+    match next_block_params(store, height) {
+        Ok(p) => ChainTip {
+            height,
+            prev_hash:        p.prev_hash,
+            difficulty:       p.difficulty_target,
+            seed_hash:        p.seed_hash,
+            median_time_past: p.median_time_past,
+        },
+        Err(e) => {
+            // Only reachable with a corrupt/incomplete DB.  Mined blocks will
+            // be rejected by the self-check in the miner, never broadcast.
+            warn!(height, "cannot derive next-block params: {e}");
+            ChainTip {
+                height,
+                prev_hash:        store.best_hash().ok().flatten().map(|h| h.0).unwrap_or([0u8; 32]),
+                difficulty:       genesis_difficulty_target(),
+                seed_hash:        Hash256::ZERO,
+                median_time_past: 0,
+            }
+        }
+    }
 }
 
-fn build_network_config(cfg: &NodeConfig) -> NetworkConfig {
-    use bgd_core::params::{NETWORK_MAGIC_MAINNET, NETWORK_MAGIC_TESTNET};
+/// Legacy identity file name, shared by every node whose database lived in
+/// the same parent directory (which gave them all the same peer ID).
+const LEGACY_IDENTITY_FILE: &str = "node_identity.key";
 
-    let port = cfg.network.listen_addr
-        .rsplit(':')
-        .next()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(30333u16);
-
-    // Persist node identity next to the chain database so the peer ID
-    // survives restarts (avoids "unexpected peer ID" errors on reconnect).
-    let identity_path = Some(cfg.storage.db_path
+/// Path of the P2P identity key for a node whose chain DB is at `db_path`:
+/// `<parent>/<db-dir-name>.node_identity.key`, e.g. `data/chaindb.node_identity.key`.
+///
+/// It sits next to (not inside) the database so wiping the DB to resync keeps
+/// the peer ID.  If only the legacy `<parent>/node_identity.key` exists, the
+/// first node to start adopts it (so seed nodes keep their pinned peer ID)
+/// and the legacy file is renamed to `*.migrated` so no other node reuses it.
+fn identity_path_for(db_path: &std::path::Path) -> PathBuf {
+    let parent = db_path
         .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join("node_identity.key"));
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let db_name = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "chaindb".into());
+    let path = parent.join(format!("{db_name}.node_identity.key"));
 
-    NetworkConfig {
-        listen_port:     port,
+    let legacy = parent.join(LEGACY_IDENTITY_FILE);
+    if !path.exists() && legacy.is_file() {
+        let migrated = parent.join(format!("{LEGACY_IDENTITY_FILE}.migrated"));
+        match std::fs::copy(&legacy, &path).and_then(|_| std::fs::rename(&legacy, &migrated)) {
+            Ok(()) => info!(
+                from = %legacy.display(), to = %path.display(),
+                "migrated legacy node identity (peer ID unchanged)"
+            ),
+            Err(e) => warn!(from = %legacy.display(), "could not migrate legacy node identity: {e}"),
+        }
+    }
+    path
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn build_network_config(cfg: &NodeConfig) -> anyhow::Result<NetworkConfig> {
+    use adel_core::params::{NETWORK_MAGIC_MAINNET, NETWORK_MAGIC_TESTNET};
+
+    let listen: std::net::SocketAddrV4 = cfg.network.listen_addr.parse().map_err(|_| {
+        anyhow::anyhow!("network.listen_addr '{}' is not IPv4:port", cfg.network.listen_addr)
+    })?;
+
+    // Persist the node identity so the peer ID survives restarts (and
+    // database wipes), unique per database directory.
+    let identity_path = Some(identity_path_for(&cfg.storage.db_path));
+
+    Ok(NetworkConfig {
+        listen_ip:       *listen.ip(),
+        chain_id:        cfg.chain_id(),
+        listen_port:     listen.port(),
         network_magic:   if cfg.testnet { NETWORK_MAGIC_TESTNET } else { NETWORK_MAGIC_MAINNET },
         seed_peers:      if cfg.network.bootstrap_peers.is_empty() && !cfg.testnet {
-            bgd_network::NetworkConfig::mainnet().seed_peers
+            adel_network::NetworkConfig::mainnet().seed_peers
         } else {
             cfg.network.bootstrap_peers.clone()
         },
@@ -419,7 +559,7 @@ fn build_network_config(cfg: &NodeConfig) -> NetworkConfig {
         enable_mdns:     true,
         enable_kademlia: true,
         identity_path,
-    }
+    })
 }
 
 fn unix_now() -> u64 {
@@ -429,12 +569,55 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
-// ── UTXO view backed by the chain store ──────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-struct StoreUtxoView(Arc<ChainStore>);
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "adel-identity-{tag}-{}-{}",
+            std::process::id(),
+            unix_now_ms()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
 
-impl UtxoView for StoreUtxoView {
-    fn is_unspent(&self, txid: &TxId, output_idx: u16) -> bool {
-        self.0.is_utxo_unspent(&txid.0, output_idx as u32)
+    #[test]
+    fn sibling_databases_get_distinct_identity_files() {
+        let root = tmpdir("distinct");
+        let a = identity_path_for(&root.join("node0"));
+        let b = identity_path_for(&root.join("node1"));
+        assert_ne!(a, b);
+        assert_eq!(a, root.join("node0.node_identity.key"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_identity_is_adopted_by_exactly_one_node() {
+        let root = tmpdir("legacy");
+        std::fs::write(root.join(LEGACY_IDENTITY_FILE), b"legacy-key").unwrap();
+
+        let first = identity_path_for(&root.join("chaindb"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"legacy-key");
+        assert!(!root.join(LEGACY_IDENTITY_FILE).exists());
+        assert!(root.join("node_identity.key.migrated").exists());
+
+        // A second node in the same directory must not inherit the same key.
+        let second = identity_path_for(&root.join("node1"));
+        assert!(!second.exists());
+
+        // Restarting the first node keeps its (migrated) key.
+        assert_eq!(identity_path_for(&root.join("chaindb")), first);
+        assert_eq!(std::fs::read(&first).unwrap(), b"legacy-key");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn bare_relative_db_path_uses_current_dir() {
+        assert_eq!(
+            identity_path_for(std::path::Path::new("chaindb")),
+            PathBuf::from("./chaindb.node_identity.key")
+        );
     }
 }

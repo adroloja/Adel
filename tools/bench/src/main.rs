@@ -9,9 +9,9 @@ use clap::{Parser, ValueEnum};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-use bgd_core::Hash256;
-use bgd_crypto::{DilithiumPublicKey, KeyPair};
-use bgd_wallet::{build_tx, Utxo};
+use adel_core::Hash256;
+use adel_crypto::{DilithiumPublicKey, KeyPair};
+use adel_wallet::{build_tx, Utxo};
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -24,7 +24,7 @@ enum BenchMode {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "bgd-bench", about = "Adel transaction throughput benchmark")]
+#[command(name = "adel-bench", about = "Adel transaction throughput benchmark")]
 struct Cli {
     /// JSON-RPC URL of the Adel node
     #[arg(long, default_value = "http://127.0.0.1:8332")]
@@ -45,6 +45,10 @@ struct Cli {
     /// Benchmark mode
     #[arg(long, value_enum, default_value_t = BenchMode::Synthetic)]
     mode: BenchMode,
+
+    /// Sign for mainnet instead of testnet
+    #[arg(long)]
+    mainnet: bool,
 
     /// Path to keypair JSON file (required for real mode)
     #[arg(long)]
@@ -108,6 +112,7 @@ fn fake_txid(seq: usize) -> Hash256 {
 // ── Synthetic benchmark ───────────────────────────────────────────────────────
 
 async fn run_synthetic(
+    chain_id: u32,
     rpc_url: String,
     count: usize,
     concurrent: usize,
@@ -149,7 +154,7 @@ async fn run_synthetic(
                 };
 
                 let build_result =
-                    build_tx(&keypair, to, 100_000_000, 10_000, vec![fake_utxo]);
+                    build_tx(&keypair, to, 100_000_000, 10_000, vec![fake_utxo], chain_id);
 
                 let (accepted, error) = match build_result {
                     Err(e) => (false, format!("build error: {e}")),
@@ -168,13 +173,11 @@ async fn run_synthetic(
                             }
                         };
                         let raw_hex = hex::encode(&raw);
-                        let pk_hex = hex::encode(&keypair.public_key);
-
                         match rpc_call::<serde_json::Value>(
                             &client,
                             &rpc_url,
                             "sendrawtransaction",
-                            serde_json::json!([raw_hex, [pk_hex]]),
+                            serde_json::json!([raw_hex]),
                         )
                         .await
                         {
@@ -217,7 +220,7 @@ struct AddressUtxoEntry {
     amount: u64,
 }
 
-async fn run_real(rpc_url: String, keypair_path: PathBuf) -> Result<Vec<TxRecord>> {
+async fn run_real(chain_id: u32, rpc_url: String, keypair_path: PathBuf) -> Result<Vec<TxRecord>> {
     let content = std::fs::read_to_string(&keypair_path)?;
     let kf: KeypairFile = serde_json::from_str(&content)?;
     let pk = hex::decode(&kf.public_key)?;
@@ -264,18 +267,16 @@ async fn run_real(rpc_url: String, keypair_path: PathBuf) -> Result<Vec<TxRecord
         let timestamp_ms = chrono::Utc::now().timestamp_millis();
         let start = Instant::now();
 
-        let tx = build_tx(&keypair, sender_hash, SEND_SATS, FEE_SATS, utxos.clone())?;
+        let tx = build_tx(&keypair, sender_hash, SEND_SATS, FEE_SATS, utxos.clone(), chain_id)?;
         let txid = tx.txid();
 
         let raw = bincode::serialize(&tx)?;
         let raw_hex = hex::encode(&raw);
-        let pk_hex = hex::encode(&keypair.public_key);
-
         let (accepted, error) = match rpc_call::<serde_json::Value>(
             &client,
             &rpc_url,
             "sendrawtransaction",
-            serde_json::json!([raw_hex, [pk_hex]]),
+            serde_json::json!([raw_hex]),
         )
         .await
         {
@@ -415,18 +416,23 @@ async fn main() -> Result<()> {
     println!();
 
     let start = Instant::now();
+    let chain_id = if cli.mainnet {
+        adel_core::params::CHAIN_ID_MAINNET
+    } else {
+        adel_core::params::CHAIN_ID_TESTNET
+    };
 
     let records = match cli.mode {
         BenchMode::Synthetic => {
             println!("Running synthetic benchmark ({} txs, {} concurrent)...", cli.count, cli.concurrent);
-            run_synthetic(cli.rpc_url.clone(), cli.count, cli.concurrent).await?
+            run_synthetic(chain_id, cli.rpc_url.clone(), cli.count, cli.concurrent).await?
         }
         BenchMode::Real => {
             let path = cli.keypair_file.as_ref().ok_or_else(|| {
                 anyhow::anyhow!("--keypair-file is required for real mode")
             })?;
             println!("Running real benchmark...");
-            run_real(cli.rpc_url.clone(), path.clone()).await?
+            run_real(chain_id, cli.rpc_url.clone(), path.clone()).await?
         }
     };
 

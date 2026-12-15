@@ -1,4 +1,4 @@
-# BITGOLD — Usage Guide
+# ADEL — Usage Guide
 
 > Post-Quantum Sound Money | PoW→PoS | Dilithium3 + BLAKE3 + RandomX
 
@@ -56,11 +56,11 @@ cd bitgold
 cargo build --release
 
 # Verify
-./target/release/btg --version
-# btg 0.1.0
+./target/release/adel --version
+# adel 0.1.0
 ```
 
-> **Windows:** build inside WSL2 from `~/bitgold` (ext4), not from `/mnt/c/` (NTFS).
+> **Windows:** build inside WSL2 from `~/adel` (ext4), not from `/mnt/c/` (NTFS).
 > See [NODE_SETUP.md](NODE_SETUP.md) for the full WSL2 compilation guide.
 
 ---
@@ -70,7 +70,7 @@ cargo build --release
 ### 3.1 Create a wallet and get your mining address
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet new default
+./target/release/adel wallet --data-dir ./wallet new default
 # Write down the 24-word seed — required for recovery
 #
 # Output:
@@ -83,12 +83,12 @@ cargo build --release
 
 ```bash
 # Full node without mining (sync only)
-./target/release/btg start \
+./target/release/adel start \
   --rpc-addr 127.0.0.1:8332 \
   --listen-addr 0.0.0.0:30333
 
 # Node with mining enabled
-./target/release/btg start \
+./target/release/adel start \
   --rpc-addr 127.0.0.1:8332 \
   --listen-addr 0.0.0.0:30333 \
   --mine \
@@ -96,7 +96,7 @@ cargo build --release
   --coinbase-address 3Eske...
 
 # Connect to the bootstrap node
-./target/release/btg start \
+./target/release/adel start \
   --listen-addr 0.0.0.0:30333 \
   --peer /ip4/217.160.248.238/tcp/30333 \
   --mine \
@@ -106,21 +106,21 @@ cargo build --release
 ### 3.3 Check status
 
 ```bash
-./target/release/btg status --rpc-url http://127.0.0.1:8332
+./target/release/adel status --rpc-url http://127.0.0.1:8332
 
 # Output:
-# === BITGOLD Node Status ===
+# === ADEL Node Status ===
 #   Height:    142
 #   Best hash: 0000ab1f...
 #   Phase:     PoW
 #   Mempool:   3 txs (12480 bytes)
-#   Min fee:   1 sat/byte
+#   Min fee:   100 sat/kB
 ```
 
 ### 3.4 Stop the node
 
 ```bash
-./target/release/btg stop --db-path ./data/chaindb
+./target/release/adel stop --db-path ./data/chaindb
 # or press Ctrl-C in the terminal
 ```
 
@@ -135,40 +135,40 @@ The wallet uses **Dilithium3** (FIPS 204 ML-DSA-65) for post-quantum signatures.
 ### 4.1 Create a new wallet
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet new default
+./target/release/adel wallet --data-dir ./wallet new default
 ```
 
 ### 4.2 Add another key to an existing wallet
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet new savings
+./target/release/adel wallet --data-dir ./wallet new savings
 # Will ask for the existing wallet's mnemonic + password
 ```
 
 ### 4.3 List addresses
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet list
+./target/release/adel wallet --data-dir ./wallet list
 # Asks for mnemonic + password
 ```
 
 ### 4.4 Check balance
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet \
+./target/release/adel wallet --data-dir ./wallet \
   balance 3Eske... \
   --rpc-url http://127.0.0.1:8332
 
 # Output:
 # Address:     3Eske...
-# Confirmed:   150.00000000 BTG
-# Unconfirmed: 0.00000000 BTG
+# Confirmed:   150.00000000 ADEL
+# Unconfirmed: 0.00000000 ADEL
 ```
 
-### 4.5 Send BTG
+### 4.5 Send ADEL
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet send \
+./target/release/adel wallet --data-dir ./wallet send \
   --to RECIPIENT_ADDRESS \
   --amount 10.5 \
   --fee 0.0001 \
@@ -180,7 +180,7 @@ The wallet uses **Dilithium3** (FIPS 204 ML-DSA-65) for post-quantum signatures.
 ### 4.6 Transaction history
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet \
+./target/release/adel wallet --data-dir ./wallet \
   history RECIPIENT_ADDRESS \
   --limit 50 \
   --rpc-url http://127.0.0.1:8332
@@ -189,7 +189,7 @@ The wallet uses **Dilithium3** (FIPS 204 ML-DSA-65) for post-quantum signatures.
 ### 4.7 Restore wallet from backup
 
 ```bash
-./target/release/btg wallet --data-dir ./wallet \
+./target/release/adel wallet --data-dir ./wallet \
   restore \
   --seed "word1 word2 word3 ... word24"
 # Asks for wallet password
@@ -204,7 +204,7 @@ The node automatically looks for `node.toml` in `<db-path>/../node.toml`, or you
 ### Full example
 
 ```toml
-# node.toml — BITGOLD node configuration
+# node.toml — ADEL node configuration
 
 [network]
 # P2P listen address (0.0.0.0 = all interfaces)
@@ -225,7 +225,7 @@ db_path = "./data/chaindb"
 enabled          = true
 # Number of threads (0 = all available CPUs)
 threads          = 0
-# Coinbase reward address (base58check from `btg wallet new`, or btg1... bech32m)
+# Coinbase reward address (base58check from `adel wallet new`, or adel1... bech32m)
 # If empty, rewards go to the burn address (lost)
 coinbase_address = "YOUR_ADDRESS_HERE"
 
@@ -237,14 +237,14 @@ listen_addr = "127.0.0.1:8332"
 
 [consensus]
 # Minimum stake to register as validator (satoshis)
-# Default: 1,000 BTG = 100,000,000,000 satoshis
+# Default: 1,000 ADEL = 100,000,000,000 satoshis
 min_validator_stake = 100000000000
 ```
 
 ### Start with config file
 
 ```bash
-./target/release/btg start --config /etc/bitgold/node.toml
+./target/release/adel start --config /etc/adel/node.toml
 ```
 
 ---
@@ -255,7 +255,7 @@ min_validator_stake = 100000000000
 
 | Phase | Condition | Reward |
 |---|---|---|
-| **PoW** | Block 0 until 21M BTG mined | 50 BTG → halves every 210,000 blocks |
+| **PoW** | Block 0 – 8,409,599 (~8 years, 17M ADEL) | 4.3125 ADEL → halves every 2,102,400 blocks (~2 years) |
 | **Transition** | ≥100 validators registered | PoW + BFT simultaneously |
 | **PoS** | After 100-block overlap window | Fees only (30% burned, 70% to validators) |
 
@@ -266,11 +266,11 @@ Coinbase outputs require **20 confirmations** before they can be spent (`COINBAS
 ### Halving schedule
 
 ```
-Block 0         → 50.00000000 BTG / block
-Block 210,000   → 25.00000000 BTG / block
-Block 420,000   → 12.50000000 BTG / block
-Block 630,000   →  6.25000000 BTG / block
-... (64 halvings total)
+Block 0           → 4.31253168 ADEL / block   (years 0–2)
+Block 2,102,400   → 2.15626584 ADEL / block   (years 2–4)
+Block 4,204,800   → 1.07813292 ADEL / block   (years 4–6)
+Block 6,307,200   → 0.53906646 ADEL / block   (years 6–8)
+Block 8,409,600   → 0 (emission complete: 17,000,000 ADEL)
 ```
 
 ### Difficulty
@@ -278,22 +278,23 @@ Block 630,000   →  6.25000000 BTG / block
 - Adjusts every **144 blocks** (~72 minutes at 30s/block)
 - Max adjustment factor: ×4 up, ×0.25 down
 - Target: one block every **30 seconds**
-- Genesis difficulty: `U256::MAX >> 30` (~1 billion hashes, ~30s at 34 MH/s)
+- Genesis difficulty: `U256::MAX >> 15` (~32,768 RandomX light-mode hashes, ~30 s on a 24-thread desktop at ~1,200 H/s)
+- Every node recomputes the expected target from chain history; blocks declaring any other target are rejected
 
 ---
 
 ## 7. Staking and Validators (PoS Phase)
 
 The PoS transition activates automatically when:
-1. All 21,000,000 BTG have been mined
+1. Emission has ended (block 8,409,600 — all 17,000,000 ADEL mined)
 2. At least **100 validators** have registered during the transition window
 
 ### Register as validator
 
-> Requires a minimum stake of **1,000 BTG**.
+> Requires a minimum stake of **1,000 ADEL**.
 
 ```bash
-./target/release/btg stake \
+./target/release/adel stake \
   --rpc-url http://127.0.0.1:8332 \
   register \
   --amount 2500.0 \
@@ -303,7 +304,7 @@ The PoS transition activates automatically when:
 ### Check validator status
 
 ```bash
-./target/release/btg stake \
+./target/release/adel stake \
   --rpc-url http://127.0.0.1:8332 \
   status
 ```
@@ -311,7 +312,7 @@ The PoS transition activates automatically when:
 ### Begin unstaking
 
 ```bash
-./target/release/btg stake \
+./target/release/adel stake \
   --rpc-url http://127.0.0.1:8332 \
   unregister
 # Stake is released after UNSTAKING_PERIOD = 14,400 blocks (~5 days)
@@ -326,7 +327,7 @@ The PoS transition activates automatically when:
 
 ### PoS Rewards
 
-No new BTG is minted in PoS. Validators earn from transaction fees:
+No new ADEL is minted in PoS. Validators earn from transaction fees:
 
 ```
 validator_pool = floor(total_block_fees * 0.70)  ← split proportional to stake
@@ -369,7 +370,7 @@ curl -s -X POST http://127.0.0.1:8332 \
 ```
 ```json
 {
-  "chain": "bitgold",
+  "chain": "adel",
   "blocks": 142,
   "best_block_hash": "0000ab1f...",
   "difficulty": "00000fff...",
@@ -440,7 +441,7 @@ curl -s -X POST http://127.0.0.1:8332 \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"getaddressbalance","params":["ADDR_40_HEX"]}'
 # {"address":"a1b2...","confirmed":5000000000,"unconfirmed":0}
-# Values are in satoshis — divide by 100,000,000 for BTG
+# Values are in satoshis — divide by 100,000,000 for ADEL
 ```
 
 #### `getaddressutxos`
@@ -500,19 +501,20 @@ curl -s -X POST http://127.0.0.1:8332 \
 
 | Parameter | Value |
 |---|---|
-| Max supply | 21,000,000 BTG |
-| Smallest unit | 1 satoshi = 10⁻⁸ BTG |
-| Initial block reward | 50 BTG |
-| Halving interval | 210,000 blocks (~6.5 years) |
+| Max supply | 17,000,000 ADEL |
+| Smallest unit | 1 satoshi = 10⁻⁸ ADEL |
+| Initial block reward | 4.31253168 ADEL |
+| Halving interval | 2,102,400 blocks (~2 years) |
+| Emission end | Block 8,409,600 (~8 years) |
 | Block time target | 30 seconds |
 | Difficulty adjustment | Every 144 blocks (~72 min) |
-| Max block size | 10 MiB |
+| Max block size | 2 MiB |
 | Coinbase maturity | 20 confirmations |
 | Min tx fee | 1 satoshi |
 | Fee burned | 30% permanently |
 | BFT finality | Every 5 blocks (~2.5 min) |
 | BFT quorum | ⌈2/3 × N⌉ votes |
-| Min validator stake | 1,000 BTG |
+| Min validator stake | 1,000 ADEL |
 | Max validators | 1,024 |
 | Unstaking period | 14,400 blocks (~5 days) |
 | Min validators for PoS | 100 |
@@ -521,7 +523,7 @@ curl -s -X POST http://127.0.0.1:8332 \
 | Signature algorithm | Dilithium3 ML-DSA-65 (FIPS 204) |
 | Hash function | BLAKE3 (256 bits) |
 | PoW algorithm | RandomX (CPU-optimized) |
-| Address format | Bech32m, prefix `btg1` |
+| Address format | Bech32m, prefix `adel1` |
 
 ---
 
@@ -529,23 +531,23 @@ curl -s -X POST http://127.0.0.1:8332 \
 
 | Variable | CLI equivalent | Description |
 |---|---|---|
-| `BTG_CONFIG` | `--config` | Path to `node.toml` |
+| `ADEL_CONFIG` | `--config` | Path to `node.toml` |
 | `RUST_LOG` | `--log-level` | Log level (`trace/debug/info/warn/error`) |
 
 ### RUST_LOG examples
 
 ```bash
 # Info level (default)
-RUST_LOG=info ./target/release/btg start --config node.toml
+RUST_LOG=info ./target/release/adel start --config node.toml
 
 # Debug networking only
-RUST_LOG=bgd_network=debug ./target/release/btg start --config node.toml
+RUST_LOG=adel_network=debug ./target/release/adel start --config node.toml
 
 # Verbose (trace everything)
-RUST_LOG=trace ./target/release/btg start --config node.toml
+RUST_LOG=trace ./target/release/adel start --config node.toml
 
 # Minimal (warnings only)
-RUST_LOG=warn ./target/release/btg start --config node.toml
+RUST_LOG=warn ./target/release/adel start --config node.toml
 ```
 
 ---
@@ -567,7 +569,7 @@ sudo ufw allow 30333/tcp
 
 ### `WARN invalid coinbase address, using burn address`
 
-Your `coinbase_address` in `node.toml` is invalid or empty. Rewards are going to the burn address (permanently lost). Set it to your wallet address from `btg wallet new`.
+Your `coinbase_address` in `node.toml` is invalid or empty. Rewards are going to the burn address (permanently lost). Set it to your wallet address from `adel wallet new`.
 
 ### `Permission denied (os error 13)` when running as service
 
@@ -590,11 +592,11 @@ The node will insert the genesis block again on next start.
 You are compiling from `/mnt/c/` (NTFS). Copy the project to WSL2's home filesystem first:
 
 ```bash
-cp -r /mnt/c/Users/USERNAME/Desktop/Proyectos/bitgold ~/bitgold
-cd ~/bitgold
+cp -r /mnt/c/Users/USERNAME/Desktop/Proyectos/adel ~/adel
+cd ~/adel
 cargo build --release
 ```
 
 ---
 
-*BITGOLD Usage Guide — v0.1.0 — 2026-03-18*
+*ADEL Usage Guide — v0.1.0 — 2026-03-18*

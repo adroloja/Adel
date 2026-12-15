@@ -14,7 +14,7 @@
 //! The overlap of [`OVERLAP_PERIOD`] blocks gives miners time to wind down
 //! and PoS validators time to ramp up, preventing a hard cutover.
 
-use bgd_core::{
+use adel_core::{
     params::{block_reward, should_transition_to_pos, MIN_VALIDATORS_FOR_POS, TRANSITION_WINDOW},
     ConsensusPhase,
 };
@@ -112,14 +112,14 @@ impl Default for TransitionState {
 
 // ── Standalone helper ─────────────────────────────────────────────────────────
 
-/// Quick check whether a given cumulative mined supply implies PoW or PoS.
+/// Quick check whether a given block height implies PoW or PoS.
 ///
-/// Returns [`ConsensusPhase::ProofOfStake`] once `total_mined >= MAX_SUPPLY`.
+/// Returns [`ConsensusPhase::ProofOfStake`] once `height >= EMISSION_END_HEIGHT`.
 /// This is the coarse "has all supply been minted?" signal; use
 /// [`TransitionState`] for the full state machine that includes the overlap
 /// period and the registration window.
-pub fn check_phase_transition(total_mined: u64) -> ConsensusPhase {
-    if should_transition_to_pos(total_mined) {
+pub fn check_phase_transition(height: u64) -> ConsensusPhase {
+    if should_transition_to_pos(height) {
         ConsensusPhase::ProofOfStake
     } else {
         ConsensusPhase::ProofOfWork
@@ -131,10 +131,10 @@ pub fn check_phase_transition(total_mined: u64) -> ConsensusPhase {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bgd_core::params::{HALVING_INTERVAL, MAX_SUPPLY};
+    use adel_core::params::EMISSION_END_HEIGHT;
 
     fn transition_height() -> u64 {
-        HALVING_INTERVAL * 64
+        EMISSION_END_HEIGHT
     }
 
     #[test]
@@ -192,16 +192,16 @@ mod tests {
 
     #[test]
     fn check_phase_before_cap() {
-        assert_eq!(check_phase_transition(MAX_SUPPLY - 1), ConsensusPhase::ProofOfWork);
+        assert_eq!(check_phase_transition(EMISSION_END_HEIGHT - 1), ConsensusPhase::ProofOfWork);
     }
 
     #[test]
     fn check_phase_at_cap() {
-        assert_eq!(check_phase_transition(MAX_SUPPLY), ConsensusPhase::ProofOfStake);
+        assert_eq!(check_phase_transition(EMISSION_END_HEIGHT), ConsensusPhase::ProofOfStake);
     }
 
     #[test]
     fn check_phase_above_cap() {
-        assert_eq!(check_phase_transition(MAX_SUPPLY + 1_000), ConsensusPhase::ProofOfStake);
+        assert_eq!(check_phase_transition(EMISSION_END_HEIGHT + 1_000), ConsensusPhase::ProofOfStake);
     }
 }

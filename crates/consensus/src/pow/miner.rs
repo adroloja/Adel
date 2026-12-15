@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use bgd_core::{block::BlockHeader, Hash256, U256};
+use adel_core::{block::BlockHeader, Hash256, U256};
 use tokio::sync::watch;
 use tracing::{debug, info};
 
@@ -51,9 +51,20 @@ use super::randomx::RandomXContext;
 /// ```
 pub const NONCE_OFFSET: usize = 4 + 32 + 32 + 8 + 8 + 32; // = 116
 
-/// Workers check the stop flag every this many hash iterations.
-/// Lower = more responsive cancellation; higher = less atomic overhead.
-const STOP_CHECK_INTERVAL: u64 = 4_096;
+/// Workers check the stop flags every this many hash iterations.
+/// RandomX light runs at a few hundred H/s per thread, so 32 hashes is well
+/// under 100 ms — fast enough to abandon a stale template promptly.
+const STOP_CHECK_INTERVAL: u64 = 32;
+
+/// Process-wide count of PoW hashes computed by this miner (monotonic).
+///
+/// Sample it periodically to get a live hashrate even while no block is found.
+static HASH_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Total PoW hashes computed by this process so far.
+pub fn total_hashes() -> u64 {
+    HASH_COUNTER.load(Ordering::Relaxed)
+}
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -65,10 +76,8 @@ pub struct MinerConfig {
     /// Defaults to the number of logical CPU cores reported by the OS.
     pub num_threads: usize,
 
-    /// BLAKE3 hash of the current key block that seeds the RandomX dataset.
-    ///
-    /// Changes every [`KEY_BLOCK_INTERVAL`][super::randomx::KEY_BLOCK_INTERVAL]
-    /// blocks.  Set to `Hash256::ZERO` for tests / genesis mining.
+    /// Hash of the RandomX seed block for the height being mined
+    /// (see [`seed_height`][super::randomx::seed_height]).
     pub key_block_hash: Hash256,
 }
 
@@ -188,6 +197,7 @@ fn mine_range(
     target: U256,
     key_hash: Hash256,
     global_stop: &AtomicBool,
+    external_stop: &watch::Receiver<bool>,
     global_hashes: &AtomicU64,
 ) -> Option<(u64, [u8; 32], u64)> {
     // Each thread owns its own RandomX VM — not safe to share concurrently.
@@ -201,7 +211,9 @@ fn mine_range(
 
     loop {
         // Periodic stop check — every STOP_CHECK_INTERVAL hashes.
-        if local_count % STOP_CHECK_INTERVAL == 0 && global_stop.load(Ordering::Relaxed) {
+        if local_count % STOP_CHECK_INTERVAL == 0
+            && (global_stop.load(Ordering::Relaxed) || *external_stop.borrow())
+        {
             global_hashes.fetch_add(local_count, Ordering::Relaxed);
             return None;
         }
@@ -212,6 +224,7 @@ fn mine_range(
         let hash = ctx.hash(&buf);
         let hash_val = U256::from_big_endian(&hash.0);
         local_count += 1;
+        HASH_COUNTER.fetch_add(1, Ordering::Relaxed);
 
         if hash_val <= target {
             // Flush local count before signalling victory.
@@ -296,7 +309,7 @@ pub fn mine_block_parallel(
                     return;
                 }
                 if let Some(result) = mine_range(
-                    &base, tid, num_threads, target, key_hash, &stop, &hashes,
+                    &base, tid, num_threads, target, key_hash, &stop, &stop_rx_clone, &hashes,
                 ) {
                     let _ = tx.send(result);
                 }
@@ -373,7 +386,7 @@ pub fn mine_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bgd_core::ConsensusPhase;
+    use adel_core::ConsensusPhase;
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 

@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn xof_matches_regular_hash_for_first_32_bytes() {
-        let input = b"bitgold xof test";
+        let input = b"adel xof test";
         let regular = blake3::hash(input);
         let xof64   = blake3_xof(input, 64);
         // First 32 bytes of XOF must equal the regular 32-byte hash

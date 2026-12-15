@@ -1,14 +1,14 @@
-//! Criterion benchmarks for the bgd-crypto crate.
+//! Criterion benchmarks for the adel-crypto crate.
 //!
 //! Run with:
-//!   cargo bench -p bgd-crypto
-//!   cargo bench -p bgd-crypto -- blake3        # filter
+//!   cargo bench -p adel-crypto
+//!   cargo bench -p adel-crypto -- blake3        # filter
 //!
 //! Output is saved to: target/criterion/
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 
-use bgd_crypto::{
+use adel_crypto::{
     dilithium::{sign, verify, KeyPair, PK_SIZE, SIG_SIZE, SK_SIZE},
     hasher::{hash, hash_block, merkle_root, TxHash},
     kdf::{blake3_xof, derive_key, derive_subkey},

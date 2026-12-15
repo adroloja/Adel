@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use bgd_core::Hash256;
+use adel_core::Hash256;
 
 // ── JSON-RPC 2.0 envelope ─────────────────────────────────────────────────────
 
@@ -154,6 +154,11 @@ pub struct WorkTemplate {
     pub prev_hash: String,
     /// Difficulty target (big-endian hex U256).
     pub difficulty_target: String,
+    /// RandomX seed (key) hash for this height (hex).  The PoW hash is
+    /// `RandomX(seed_hash, header.canonical_bytes()) <= difficulty_target`.
+    pub seed_hash: String,
+    /// The block timestamp must be strictly greater than this (Unix ms).
+    pub min_timestamp_exclusive: u64,
     /// Serialised transactions to include (hex bincode).
     pub transactions: Vec<String>,
     /// Coinbase reward in satoshis.

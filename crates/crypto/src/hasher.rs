@@ -13,7 +13,7 @@
 //! 5. **Quantum resistance** — Grover's algorithm reduces effective security to
 //!    128 bits, which remains adequate for a 256-bit digest.
 
-use bgd_core::BlockHeader;
+use adel_core::BlockHeader;
 
 /// A 32-byte transaction hash (BLAKE3 digest of serialized transaction body).
 pub type TxHash = [u8; 32];
@@ -27,7 +27,7 @@ pub type TxHash = [u8; 32];
 ///
 /// # Example
 /// ```
-/// let digest = bgd_crypto::hash(b"ADEL genesis");
+/// let digest = adel_crypto::hash(b"ADEL genesis");
 /// assert_eq!(digest.len(), 32);
 /// ```
 #[inline]
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn hash_is_deterministic() {
-        assert_eq!(hash(b"bitgold"), hash(b"bitgold"));
+        assert_eq!(hash(b"adel"), hash(b"adel"));
     }
 
     #[test]
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn double_hash_differs_from_single() {
-        let data = b"bitgold genesis block";
+        let data = b"adel genesis block";
         assert_ne!(hash(data), double_hash(data));
         assert_eq!(double_hash(data), double_hash(data));
     }

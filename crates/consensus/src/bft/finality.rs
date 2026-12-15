@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 
-use bgd_core::Hash256;
+use adel_core::Hash256;
 use tracing::info;
 
 use super::vote::VotePool;
@@ -228,7 +228,7 @@ mod tests {
     }
 
     fn validator_set(count: usize) -> ValidatorSet {
-        use bgd_core::params::MIN_STAKE;
+        use adel_core::params::MIN_STAKE;
         let mut vs = ValidatorSet::new();
         for i in 0..count {
             vs.register(make_validator(i as u8, MIN_STAKE + i as u64)).unwrap();

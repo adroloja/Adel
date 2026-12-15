@@ -3,7 +3,7 @@ use thiserror::Error;
 // ── Top-level error ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Error)]
-pub enum BgdError {
+pub enum AdelError {
     #[error(transparent)]
     Validation(#[from] ValidationError),
     #[error(transparent)]
@@ -24,6 +24,10 @@ pub enum BgdError {
     OutputOverflow,
     #[error("fee below minimum: got {got}, min {min}")]
     FeeTooLow { got: u64, min: u64 },
+    #[error("block forks further back than the reorg limit")]
+    ReorgLimit,
+    #[error("block parent is unknown")]
+    UnknownParent,
     #[error("storage error: {0}")]
     Storage(String),
     #[error("network error: {0}")]
@@ -32,7 +36,7 @@ pub enum BgdError {
     Internal(String),
 }
 
-pub type BgdResult<T> = Result<T, BgdError>;
+pub type AdelResult<T> = Result<T, AdelError>;
 
 // ── Validation errors ─────────────────────────────────────────────────────────
 
@@ -53,6 +57,10 @@ pub enum ValidationError {
     SignatureCountMismatch { expected: usize, got: usize },
 
     // Signature / key
+    #[error("malformed transaction or block: {0}")]
+    Malformed(&'static str),
+    #[error("declared fee {declared} differs from inputs minus outputs {actual}")]
+    FeeMismatch { declared: u64, actual: u64 },
     #[error("invalid transaction signature")]
     InvalidSignature,
     #[error("invalid public key length: got {got} bytes")]
@@ -81,6 +89,8 @@ pub enum ValidationError {
     InvalidTimestamp(String),
     #[error("block hash does not meet difficulty target")]
     InsufficientWork,
+    #[error("wrong difficulty target: expected {expected}, got {got}")]
+    WrongDifficultyTarget { expected: String, got: String },
     #[error("too many transactions in block: {count} > {max}")]
     TooManyTransactions { count: usize, max: usize },
     #[error("missing coinbase transaction")]

@@ -1,31 +1,34 @@
-# BITGOLD — Technical Architecture v0.1.0
+# ADEL — Technical Architecture v0.1.0
 
 ## 1. Overview
 
-BITGOLD is a Layer-1 cryptocurrency with two consensus phases and native post-quantum cryptography.
+ADEL is a Layer-1 cryptocurrency with two consensus phases and native post-quantum cryptography.
 
 | Phase | Consensus | Period |
 |---|---|---|
-| **Phase 1 — Mining** | Proof-of-Work (RandomX) | Genesis until 21,000,000 BTG are mined |
-| **Phase 2 — Staking** | Proof-of-Stake + BFT | Automatic, after supply cap is reached |
+| **Phase 1 — Mining** | Proof-of-Work (RandomX) | Genesis until block 8,409,600 (~8 years, 17,000,000 ADEL mined) |
+| **Phase 2 — Staking** | Proof-of-Stake + BFT | Automatic, after emission ends |
 
-The transition is **deterministic and automatic**: when `total_supply == 21,000,000 BTG`, the next block must be PoS. No hard fork, no human intervention required.
+The transition is **deterministic and automatic**: once `height >= EMISSION_END_HEIGHT` (8,409,600) the subsidy is 0, all 17,000,000 ADEL have been emitted, and the transition window opens. No hard fork, no human intervention required.
 
 ---
 
 ## 2. Protocol Parameters
 
 ```
-TICKER                    : BTG
-SUPPLY_CAP                : 21,000,000.00000000 BTG  (2,100,000,000,000,000 satoshis)
-SMALLEST_UNIT             : 1 satoshi = 10^-8 BTG
-INITIAL_BLOCK_REWARD      : 50.00000000 BTG  (5,000,000,000 satoshis)
-HALVING_INTERVAL          : 210,000 blocks (~6.5 years at 30s/block)
+TICKER                    : ADEL
+SUPPLY_CAP                : 17,000,000.00000000 ADEL  (1,700,000,000,000,000 satoshis)
+SMALLEST_UNIT             : 1 satoshi = 10^-8 ADEL
+INITIAL_BLOCK_REWARD      : 4.31253168 ADEL  (431,253,168 satoshis)
+HALVING_INTERVAL          : 2,102,400 blocks (730 days ≈ 2 years at 30s/block)
+EMISSION_ERAS             : 4
+EMISSION_END_HEIGHT       : 8,409,600 (~8 years)
+FINAL_BLOCK_BONUS         : 0.11744 ADEL (11,744,000 satoshis) on block 8,409,599
 TARGET_BLOCK_TIME         : 30 seconds
 DIFFICULTY_ADJUSTMENT     : every 144 blocks (~72 minutes)
 DIFF_RATIO_MIN            : 0.25 (max 4x easier per window)
 DIFF_RATIO_MAX            : 4.0  (max 4x harder per window)
-MAX_BLOCK_SIZE            : 10 MiB (10,485,760 bytes)
+MAX_BLOCK_SIZE            : 2 MiB (2,097,152 bytes)
 MAX_TX_PER_BLOCK          : 150,000 (theoretical ceiling)
 BFT_FINALITY_DEPTH        : 5 blocks (~2.5 minutes)
 BFT_PHASE_TIMEOUT         : 5,000 ms
@@ -33,7 +36,7 @@ BFT_QUORUM                : ⌈2/3 × N⌉ votes (supermajority)
 MIN_TX_FEE                : 1 satoshi
 FEE_BURN_RATE             : 30% of every fee burned permanently
 COINBASE_MATURITY         : 20 blocks
-CHAIN_ID_MAINNET          : 0x00425447  ("BTG\0")
+CHAIN_ID_MAINNET          : 0x4144454C  ("ADEL")
 NETWORK_MAGIC_MAINNET     : [0xB1, 0x7C, 0x01, 0xD0]
 DEFAULT_P2P_PORT          : 30333
 DEFAULT_RPC_PORT          : 8332
@@ -41,18 +44,21 @@ DEFAULT_RPC_PORT          : 8332
 
 ### 2.1 Halving Schedule
 
-| Halving | Start Block | Reward (BTG) | Cumulative Supply |
-|---|---|---|---|
-| 0 | 0 | 50.0 | 0 |
-| 1 | 210,000 | 25.0 | 10,500,000 |
-| 2 | 420,000 | 12.5 | 15,750,000 |
-| 3 | 630,000 | 6.25 | 18,375,000 |
-| 4 | 840,000 | 3.125 | 19,687,500 |
-| ... | ... | ... | ... |
-| 32 | 6,720,000 | ~0.00000001 | ~21,000,000 |
+| Era | Blocks | Years | Reward / block | Cumulative supply at era end |
+|---|---|---|---|---|
+| 0 | 0 – 2,102,399 | 0 – 2 | 4.31253168 ADEL | ~9,066,666 ADEL (53.3%) |
+| 1 | 2,102,400 – 4,204,799 | 2 – 4 | 2.15626584 ADEL | ~13,600,000 ADEL (80.0%) |
+| 2 | 4,204,800 – 6,307,199 | 4 – 6 | 1.07813292 ADEL | ~15,866,666 ADEL (93.3%) |
+| 3 | 6,307,200 – 8,409,599 | 6 – 8 | 0.53906646 ADEL | 17,000,000 ADEL (100%) |
+| — | 8,409,600 → | 8 → | 0 (fees only) | 17,000,000 ADEL |
+
+Block 8,409,599 (the last emission block) also carries a 0.11744 ADEL rounding
+bonus so total emission is **exactly** 17,000,000 ADEL.
 
 ```
-reward(height) = floor(5_000_000_000 / 2^(height / 210_000))  // in satoshis
+reward(h) = 431_253_168 >> (h / 2_102_400)     if h < 8_409_600   // satoshis
+          + 11_744_000                         if h == 8_409_599  // rounding bonus
+reward(h) = 0                                  if h >= 8_409_600
 ```
 
 When `reward(height) == 0`, that block is the last PoW block. The next block initiates Phase 2.
@@ -80,8 +86,8 @@ BLAKE3 digest          : 32 bytes
 ```
 
 > Dilithium3 signatures are ~46× larger than Ed25519 (64 bytes). This is the main
-> trade-off for quantum resistance. At 10 MiB blocks and ~5.5 KB per transaction,
-> practical throughput is ~60 TPS at current block size.
+> trade-off for quantum resistance. At 2 MiB blocks and ~5.5 KB per transaction,
+> practical throughput is ~12 TPS at current block size.
 
 ---
 
@@ -102,9 +108,9 @@ BLAKE3 digest          : 32 bytes
 ### 4.2 Human-Readable Format
 
 ```
-Mainnet : btg1qr4j7...k3xm   (prefix "btg1",  ~45 chars, HRP = "btg")
-Testnet : tbtg1qr4j...9fxa   (prefix "tbtg1", ~46 chars, HRP = "tbtg")
-Burn    : btg1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfnhks  (all-zero hash)
+Mainnet : adel1qr4j7...k3xm   (prefix "adel1",  ~45 chars, HRP = "adel")
+Testnet : tadel1qr4j...9fxa   (prefix "tadel1", ~46 chars, HRP = "tadel")
+Burn    : adel1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfnhks  (all-zero hash)
 ```
 
 ### 4.3 Internal Structure
@@ -224,27 +230,41 @@ RandomX is a CPU-optimized PoW algorithm. It resists ASICs and GPUs through:
 - Intensive L3 cache usage (256 MiB dataset, 2 MiB scratchpad)
 - IEEE 754 floating-point operations
 
+ADEL runs RandomX in **light mode** (256 MiB cache, no 2 GiB dataset) for both
+mining and verification, so low-memory devices can take part.
+
 **Mining loop:**
 ```
-1. Build candidate block header
-2. blob = serialize(block_header)
+1. Build candidate block header (target, timestamp > median-time-past)
+2. seed = hash(block at seed_height(h))      # changes every 2,048 blocks, 64-block lag
 3. for nonce = 0..u64::MAX:
-     hash = BLAKE3(blob || nonce.to_le_bytes())
-     if hash <= difficulty_target:
+     pow = RandomX(seed, header.canonical_bytes() with nonce)
+     if pow <= difficulty_target:
        valid block → broadcast
 ```
+The block **id** is still `BLAKE3(header)`; RandomX is only the work function.
 
-**Difficulty adjustment:**
+**Block acceptance rules** (`adel_consensus::validate_pow_block`, applied to gossip, IBD and `submitblock`):
+1. Structure: size, single coinbase, coinbase ≤ reward + fees, merkle root.
+2. `prev_hash` = hash of block `h-1`.
+3. `difficulty_target` == target derived from chain history (never trusted from the block).
+4. `timestamp` > median of the previous 11 blocks and ≤ local time + 10 min.
+5. RandomX PoW hash ≤ target.
+
+**Difficulty adjustment** (integer arithmetic, deterministic):
 ```
-Every 144 blocks:
-  actual_ms   = timestamp[N] - timestamp[N - 144]
+At every height h with h % 144 == 0:
+  window      = blocks max(1, h-145) .. h-1        # genesis timestamp never used
+  actual_ms   = clamp(ts[last] - ts[first], expected/4, expected*4)
   expected_ms = 144 * 30,000 ms = 4,320,000 ms
-  ratio       = actual_ms / expected_ms
-  ratio       = clamp(ratio, 0.25, 4.0)
-  new_target  = old_target * ratio
+  new_target  = min(old_target / expected_ms * actual_ms, POW_LIMIT)
+Otherwise: target(h) = target(h-1)
 ```
 
-Genesis difficulty: `U256::MAX >> 30` (~1 billion hashes per block, ~30s at 34 MH/s).
+Genesis difficulty: `U256::MAX >> 15` (~32,768 RandomX hashes per block). Calibrated
+on a 24-thread desktop (~63 H/s per thread, ~1,200 H/s total in light mode) → ~27 s/block.
+`POW_LIMIT` (easiest allowed target) is `U256::MAX >> 8`.
+Re-measure on any machine with `cargo run --release -p adel-consensus --example hashrate`.
 
 ### 7.2 Phase 2 — Proof of Stake
 
@@ -252,7 +272,7 @@ Genesis difficulty: `U256::MAX >> 30` (~1 billion hashes per block, ~30s at 34 M
 
 **Parameters:**
 ```
-MIN_STAKE              : 1,000 BTG (100,000,000,000 satoshis)
+MIN_STAKE              : 1,000 ADEL (100,000,000,000 satoshis)
 MAX_VALIDATORS         : 1,024
 EPOCH_LENGTH           : 7,200 blocks (~60 hours)
 UNSTAKING_PERIOD       : 14,400 blocks (~5 days)
@@ -347,7 +367,7 @@ Block N        : last block with reward > 0 (PoW)
 Block N+1      : first block with reward = 0, includes TRANSITION_SIGNAL tx
 Blocks N+2 to N+101 : validator registration window (100 blocks)
                       → holders send STAKE_REGISTER transactions
-                      → requires ≥100 validators with ≥1,000 BTG each
+                      → requires ≥100 validators with ≥1,000 ADEL each
 Block N+102    : first PoS block
                  → if not enough validators, window extends 100 more blocks
 ```
@@ -364,21 +384,21 @@ fee_burned = floor(fee_total * 30 / 100)  → sent to burn address
 fee_miner  = fee_total - fee_burned        → for miner / validator
 ```
 
-Burn address: `btg1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfnhks` (hash = `0x00..00`).
+Burn address: `adel1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfnhks` (hash = `0x00..00`).
 No private key exists for this address.
 
-In Phase 2, the total BTG supply **decreases** with every transaction (deflationary).
+In Phase 2, the total ADEL supply **decreases** with every transaction (deflationary).
 
 ---
 
 ## 13. Crate Structure
 
 ```
-bitgold/
+adel/
 ├── Cargo.toml                     # Workspace root
 │
 ├── crates/
-│   ├── bgd-core/                  # Core types and protocol constants
+│   ├── adel-core/                  # Core types and protocol constants
 │   │   └── src/
 │   │       ├── block.rs           # Block, BlockHeader
 │   │       ├── transaction.rs     # Transaction, TxInput, TxOutput
@@ -388,12 +408,12 @@ bitgold/
 │   │       ├── params.rs          # Protocol constants (single source of truth)
 │   │       └── error.rs           # Error types
 │   │
-│   ├── bgd-crypto/                # Post-quantum cryptography
+│   ├── adel-crypto/                # Post-quantum cryptography
 │   │   └── src/
 │   │       ├── dilithium.rs       # Keygen, sign, verify (Dilithium3)
 │   │       └── kdf.rs             # Key derivation
 │   │
-│   ├── bgd-consensus/             # Consensus logic
+│   ├── adel-consensus/             # Consensus logic
 │   │   └── src/
 │   │       ├── pow/
 │   │       │   ├── difficulty.rs  # Difficulty adjustment (every 144 blocks)
@@ -407,18 +427,18 @@ bitgold/
 │   │       │   └── rewards.rs     # Fee distribution (70% to validators)
 │   │       └── bft/               # BFT finality engine
 │   │
-│   ├── bgd-network/               # P2P networking
+│   ├── adel-network/               # P2P networking
 │   │   └── src/
 │   │       ├── swarm.rs           # libp2p SwarmManager
 │   │       ├── config.rs          # NetworkConfig
 │   │       └── events.rs          # NetworkEvent enum
 │   │
-│   ├── bgd-storage/               # RocksDB persistence
-│   ├── bgd-mempool/               # Transaction pool
-│   ├── bgd-rpc/                   # JSON-RPC 2.0 server
-│   ├── bgd-wallet/                # Wallet (Dilithium3 keys + tx builder)
+│   ├── adel-storage/               # RocksDB persistence
+│   ├── adel-mempool/               # Transaction pool
+│   ├── adel-rpc/                   # JSON-RPC 2.0 server
+│   ├── adel-wallet/                # Wallet (Dilithium3 keys + tx builder)
 │   │
-│   └── bgd-node/                  # Main binary (btg)
+│   └── adel-node/                  # Main binary (adel)
 │       └── src/
 │           ├── main.rs            # CLI entry point
 │           ├── node.rs            # Node orchestration
@@ -443,7 +463,7 @@ bitgold/
 | Language | Rust (edition 2021, MSRV 1.82+) |
 | Signatures | `pqcrypto-dilithium` — Dilithium3 |
 | Hashing | `blake3` |
-| PoW | BLAKE3-based (RandomX-compatible interface) |
+| PoW | RandomX light mode (`randomx-rs`, built by default; needs cmake + C++ compiler) |
 | Storage | `rocksdb` |
 | Networking | `libp2p` (TCP, Kademlia, GossipSub, Noise) |
 | Async runtime | `tokio` |
@@ -495,4 +515,4 @@ The 30% fee burn creates permanent deflation, removing incentive to create circu
 
 ---
 
-*BITGOLD Technical Architecture — v0.1.0 — 2026-03-18*
+*ADEL Technical Architecture — v0.1.0 — 2026-03-18*

@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-use bgd_core::params::{
+use adel_core::params::{
     DEFAULT_P2P_PORT, MAX_INBOUND_PEERS, MAX_OUTBOUND_PEERS,
     NETWORK_MAGIC_MAINNET, TESTNET_P2P_PORT, NETWORK_MAGIC_TESTNET,
 };
 use serde::{Deserialize, Serialize};
 
 const MAINNET_SEEDS: &[&str] = &[
-    "/ip4/217.160.248.238/tcp/30333",
+    "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWGmH4jnfEUmiE3pwXyWzqYHQCKzfCTe8pXLBQaXYFyVyN",
 ];
 
 const TESTNET_SEEDS: &[&str] = &[
@@ -19,6 +19,10 @@ const TESTNET_SEEDS: &[&str] = &[
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkConfig {
+    /// Local IPv4 address to listen on.
+    pub listen_ip: std::net::Ipv4Addr,
+    /// Chain id; separates the gossip topics and sync protocol of each network.
+    pub chain_id: u32,
     /// Local listen port
     pub listen_port: u16,
     /// 4-byte magic bytes for the handshake
@@ -46,6 +50,8 @@ pub struct NetworkConfig {
 impl Default for NetworkConfig {
     fn default() -> Self {
         NetworkConfig {
+            listen_ip: std::net::Ipv4Addr::UNSPECIFIED,
+            chain_id: adel_core::params::CHAIN_ID_MAINNET,
             listen_port: DEFAULT_P2P_PORT,
             network_magic: NETWORK_MAGIC_MAINNET,
             seed_peers: vec![],
@@ -71,6 +77,7 @@ impl NetworkConfig {
     pub fn testnet() -> Self {
         NetworkConfig {
             listen_port: TESTNET_P2P_PORT,
+            chain_id: adel_core::params::CHAIN_ID_TESTNET,
             network_magic: NETWORK_MAGIC_TESTNET,
             seed_peers: TESTNET_SEEDS.iter().map(|s| s.to_string()).collect(),
             ..Self::default()

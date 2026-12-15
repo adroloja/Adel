@@ -8,7 +8,7 @@
 //!   up-to-date within the same batch that inserts/removes blocks.
 //! * Validators and finality checkpoints are stored as **raw bytes**; the caller
 //!   (consensus or node crate) is responsible for serialisation so that the
-//!   storage crate remains independent of `bgd-consensus`.
+//!   storage crate remains independent of `adel-consensus`.
 //!
 //! ## RocksDB tuning
 //!
@@ -20,37 +20,110 @@
 //! | UTXO bloom filter                | 10 bits/key  | Point-lookup speed, ~1 % FPR      |
 //! | Level-compaction dynamic levels  | enabled      | Minimises space amplification      |
 
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
+use parking_lot::Mutex;
 use rocksdb::{
     BlockBasedOptions, ColumnFamilyDescriptor, DBCompressionType, Options, ReadOptions,
     WriteBatch, DB,
 };
 use tracing::{debug, info, warn};
 
-use bgd_core::{
-    block::Block,
-    error::{BgdError, BgdResult},
+use adel_consensus::ChainView;
+use adel_core::{
+    block::{Block, BlockHeader},
+    error::{AdelError, AdelResult, ValidationError},
+    params::MAX_REORG_DEPTH,
     transaction::{Transaction, TxId, TxOutput},
-    Hash256,
+    Hash256, OutPoint, UtxoEntry, UtxoSource, U256,
 };
 
 use crate::schema::{
     addr_utxo_key, height_key, utxo_key, ALL_CFS,
-    CF_ADDR_UTXO, CF_BLOCKS, CF_BLOCK_INDEX, CF_TRANSACTIONS, CF_UTXO,
-    CF_VALIDATORS, CF_METADATA, CF_CHECKPOINTS,
+    CF_ADDR_UTXO, CF_BLOCKS, CF_BLOCK_INDEX, CF_CHAIN_INDEX, CF_CHECKPOINTS, CF_METADATA,
+    CF_SIDE_BLOCKS, CF_TRANSACTIONS, CF_UNDO, CF_UTXO, CF_VALIDATORS,
     META_KEY_BEST_HASH, META_KEY_CHAIN_HEIGHT,
     META_KEY_GENESIS_HASH, META_KEY_TOTAL_SUPPLY,
 };
+
+/// Most outputs returned by one address query.
+pub const MAX_ADDRESS_UTXOS: usize = 10_000;
+
+/// What happened to a block given to [`ChainDB::accept_block`].
+#[derive(Debug)]
+pub enum Accepted {
+    /// Already stored; nothing changed.
+    Duplicate,
+    /// Stored on a branch that does not (yet) have the most work.
+    SideChain,
+    /// The active tip changed.  `disconnected` is non-empty on a reorg; both
+    /// lists are in ascending height order.
+    Tip {
+        connected: Vec<Block>,
+        disconnected: Vec<Block>,
+    },
+}
+
+/// The spent outputs of one block.
+type Undo = Vec<(OutPoint, UtxoEntry)>;
+
+/// UTXO set as it will look once the pending batch is written.
+struct Overlay<'a> {
+    db: &'a ChainDB,
+    /// `None` marks an output that no longer exists.
+    changes: HashMap<OutPoint, Option<UtxoEntry>>,
+}
+
+impl UtxoSource for Overlay<'_> {
+    fn utxo(&self, outpoint: &OutPoint) -> Option<UtxoEntry> {
+        match self.changes.get(outpoint) {
+            Some(change) => change.clone(),
+            None => self.db.utxo(outpoint),
+        }
+    }
+}
+
+/// Headers of a side branch: the active chain up to `fork_height`, then `branch`.
+struct BranchView<'a> {
+    db: &'a ChainDB,
+    fork_height: u64,
+    branch: &'a [Block],
+}
+
+impl ChainView for BranchView<'_> {
+    fn header_at(&self, height: u64) -> Option<BlockHeader> {
+        if height <= self.fork_height {
+            return self.db.header_at(height);
+        }
+        let idx = usize::try_from(height - self.fork_height - 1).ok()?;
+        self.branch.get(idx).map(|b| b.header.clone())
+    }
+}
+
+/// Expected number of hashes needed to meet `target`.
+fn block_work(target: U256) -> U256 {
+    match target.checked_add(U256::one()) {
+        Some(next) => (!target / next).saturating_add(U256::one()),
+        None => U256::one(),
+    }
+}
 
 // ── ChainDB ───────────────────────────────────────────────────────────────────
 
 /// Persistent blockchain storage backed by RocksDB.
 ///
-/// All public methods are thread-safe: RocksDB with `multi-threaded-cf` allows
-/// concurrent reads. Write operations use a single `WriteBatch` each.
+/// Reads are concurrent.  Every change to the chain goes through `tip_lock`
+/// and is committed as a single `WriteBatch`.
 pub struct ChainDB {
     pub(crate) db: DB,
+    chain_id: u32,
+    tip_lock: Mutex<()>,
+    /// Blocks that failed to connect, so they are not retried.
+    invalid: Mutex<HashSet<[u8; 32]>>,
 }
 
 impl ChainDB {
@@ -66,7 +139,9 @@ impl ChainDB {
     /// * Zstd compression on all CFs (good ratio at acceptable CPU cost)
     /// * Bloom filters on the `utxo` CF (cuts disk reads for point-lookups)
     /// * Dynamic level-based compaction (minimises space amplification)
-    pub fn open(path: &Path) -> BgdResult<Self> {
+    ///
+    /// `chain_id` is the network whose signatures this chain accepts.
+    pub fn open(path: &Path, chain_id: u32) -> AdelResult<Self> {
         let mut db_opts = Options::default();
         db_opts.create_if_missing(true);
         db_opts.create_missing_column_families(true);
@@ -104,7 +179,7 @@ impl ChainDB {
             .map(|&name| {
                 let opts = match name {
                     CF_UTXO      => utxo_opts.clone(),
-                    CF_BLOCKS    => cf_opts(64),
+                    CF_BLOCKS | CF_SIDE_BLOCKS => cf_opts(64),
                     CF_ADDR_UTXO => addr_utxo_opts.clone(),
                     _            => cf_opts(32),
                 };
@@ -113,115 +188,362 @@ impl ChainDB {
             .collect();
 
         let db = DB::open_cf_descriptors(&db_opts, path, cf_descriptors)
-            .map_err(|e| BgdError::Storage(e.to_string()))?;
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
 
         info!(path = %path.display(), "ChainDB opened");
-        Ok(ChainDB { db })
+        Ok(ChainDB {
+            db,
+            chain_id,
+            tip_lock: Mutex::new(()),
+            invalid: Mutex::new(HashSet::new()),
+        })
     }
 
-    // ── Block insertion ───────────────────────────────────────────────────────
+    pub fn chain_id(&self) -> u32 {
+        self.chain_id
+    }
 
-    /// Persist a block and update every index in a single atomic `WriteBatch`.
-    ///
-    /// What the batch contains:
-    /// 1. `blocks`        ← serialised `Block` keyed by height
-    /// 2. `block_index`   ← block_hash → height
-    /// 3. `transactions`  ← every tx in the block, keyed by txid
-    /// 4. `utxo`          ← new outputs created by each tx
-    /// 5. `utxo` deletes  ← outputs consumed by non-coinbase inputs
-    /// 6. `metadata`      ← updated `chain_height`, `best_hash`, `total_supply`
-    pub fn insert_block(&self, block: &Block) -> BgdResult<()> {
-        let height = block.height();
-        let hash   = block.hash();
+    // ── Genesis ───────────────────────────────────────────────────────────────
 
-        // Idempotency guard: skip if this exact block is already stored.
-        if let Ok(Some(existing)) = self.get_block_by_height(height) {
-            if existing.hash() == hash {
-                return Ok(());
-            }
+    /// Write the genesis block into an empty database, or check that the
+    /// database already holds this very genesis (and not another network's).
+    pub fn init_genesis(&self, genesis: &Block) -> AdelResult<()> {
+        let _guard = self.tip_lock.lock();
+        if genesis.height() != 0 {
+            return Err(AdelError::Storage("genesis must have height 0".into()));
         }
-
-        // Read metadata that must be updated but cannot be read inside a batch.
-        let current_height = self.get_chain_height();
-        let prev_supply = self.get_total_supply_mined();
-        let coinbase_reward: u64 = block
-            .coinbase()
-            .map(|cb| cb.outputs.iter().map(|o| o.amount).sum())
-            .unwrap_or(0);
-        let new_supply = prev_supply.saturating_add(coinbase_reward);
+        let hash = genesis.hash();
+        if let Some(stored) = self.get_block_by_height(0)? {
+            if stored.hash() != hash {
+                return Err(AdelError::Storage(
+                    "this database belongs to another network or an older, incompatible \
+                     format; delete it (or use another --db-path) and resync"
+                        .into(),
+                ));
+            }
+            return Ok(());
+        }
 
         let mut batch = WriteBatch::default();
+        let mut overlay = Overlay { db: self, changes: HashMap::new() };
+        let mut supply = 0u64;
+        for tx in &genesis.transactions {
+            let txid = tx.txid();
+            for (idx, output) in tx.outputs.iter().enumerate() {
+                supply = supply.saturating_add(output.amount);
+                overlay.changes.insert(
+                    (txid, idx as u16),
+                    Some(UtxoEntry { output: output.clone(), height: 0, coinbase: true }),
+                );
+            }
+        }
+        let work = block_work(genesis.header.difficulty_target);
+        self.batch_put_active(&mut batch, genesis, &Vec::new())?;
+        self.batch_put_chain_entry(&mut batch, &hash, 0, work)?;
+        self.batch_put_utxos(&mut batch, &overlay)?;
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_GENESIS_HASH, hash);
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(0));
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH, hash);
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
+        self.db.write(batch).map_err(|e| AdelError::Storage(e.to_string()))
+    }
 
-        // Block record
-        let block_bytes = ser(block)?;
-        batch.put_cf(&self.cf(CF_BLOCKS),      height_key(height), &block_bytes);
-        batch.put_cf(&self.cf(CF_BLOCK_INDEX), &hash,               height_key(height));
+    // ── Block acceptance and fork choice ──────────────────────────────────────
 
-        // If this is the genesis block, record the genesis hash.
-        if block.is_genesis() {
-            batch.put_cf(&self.cf(CF_METADATA), META_KEY_GENESIS_HASH, &hash);
+    /// Validate a block from any source and, if its branch now has the most
+    /// accumulated work, make it the tip (reorganising if necessary).
+    ///
+    /// This is the only way a non-genesis block enters the database.
+    pub fn accept_block(&self, block: &Block, now_ms: u64) -> AdelResult<Accepted> {
+        let _guard = self.tip_lock.lock();
+        let hash = block.hash();
+
+        if self.chain_entry(&hash)?.is_some() {
+            return Ok(Accepted::Duplicate);
+        }
+        if self.invalid.lock().contains(&hash) {
+            return Err(ValidationError::Malformed("block already failed validation").into());
+        }
+        let (parent_height, parent_work) = self
+            .chain_entry(&block.header.prev_hash)?
+            .ok_or(AdelError::UnknownParent)?;
+        let height = parent_height + 1;
+        if block.header.height != height {
+            return Err(ValidationError::BlockHeightMismatch {
+                expected: height,
+                got: block.header.height,
+            }
+            .into());
+        }
+        let tip_height = self.get_chain_height();
+        if height.saturating_add(MAX_REORG_DEPTH) <= tip_height {
+            return Err(AdelError::ReorgLimit);
         }
 
-        // Transactions and UTXO set
-        for tx in &block.transactions {
-            let txid     = tx.txid();
-            let tx_bytes = ser(tx)?;
-            batch.put_cf(&self.cf(CF_TRANSACTIONS), &txid.0, &tx_bytes);
+        // Header rules (difficulty, time, PoW) against this block's own branch.
+        let (fork_height, mut branch) = self.branch_to(block.header.prev_hash)?;
+        let view = BranchView { db: self, fork_height, branch: &branch };
+        adel_consensus::validate_pow_block(&view, block, now_ms)?;
 
-            // Create new UTXOs for every output + update address index.
-            for (idx, output) in tx.outputs.iter().enumerate() {
-                let key = utxo_key(&txid.0, idx as u32);
-                batch.put_cf(&self.cf(CF_UTXO), key, ser(output)?);
-                // Address-UTXO index: addr_hash → (txid, idx) → amount
-                let akey = addr_utxo_key(&output.recipient_hash, &txid.0, idx as u32);
-                batch.put_cf(&self.cf(CF_ADDR_UTXO), akey, output.amount.to_le_bytes());
+        let work = parent_work.saturating_add(block_work(block.header.difficulty_target));
+        let tip_hash = self
+            .best_hash()?
+            .ok_or_else(|| AdelError::Storage("no genesis block".into()))?;
+        let tip_work = self
+            .chain_entry(&tip_hash.0)?
+            .ok_or_else(|| AdelError::Storage("tip missing from chain index".into()))?
+            .1;
+
+        // Strictly more work wins; on a tie the block seen first stays.
+        if work <= tip_work {
+            let mut batch = WriteBatch::default();
+            batch.put_cf(&self.cf(CF_SIDE_BLOCKS), hash, ser(block)?);
+            self.batch_put_chain_entry(&mut batch, &hash, height, work)?;
+            self.db.write(batch).map_err(|e| AdelError::Storage(e.to_string()))?;
+            debug!(height, hash = %hex::encode(hash), "side-chain block stored");
+            return Ok(Accepted::SideChain);
+        }
+
+        if tip_height.saturating_sub(fork_height) > MAX_REORG_DEPTH {
+            return Err(AdelError::ReorgLimit);
+        }
+        branch.push(block.clone());
+        self.switch_to(fork_height, branch, (hash, height, work))
+    }
+
+    /// Blocks from the active chain up to and including `hash`: the height of
+    /// the fork point and the side blocks above it, oldest first.
+    fn branch_to(&self, mut hash: [u8; 32]) -> AdelResult<(u64, Vec<Block>)> {
+        let mut branch = Vec::new();
+        loop {
+            if let Some(height) = self.hash_to_height(&hash)? {
+                branch.reverse();
+                return Ok((height, branch));
             }
+            let block = self
+                .get_side_block(&hash)?
+                .ok_or(AdelError::UnknownParent)?;
+            hash = block.header.prev_hash;
+            branch.push(block);
+            if branch.len() as u64 > 2 * MAX_REORG_DEPTH {
+                return Err(ValidationError::Malformed("side branch too long").into());
+            }
+        }
+    }
 
-            // Consume spent UTXOs (skip coinbase — its input is synthetic).
+    /// Disconnect every block above `fork_height`, connect `connect`, and
+    /// commit everything at once.  Nothing is written if any block is invalid.
+    fn switch_to(
+        &self,
+        fork_height: u64,
+        connect: Vec<Block>,
+        new_entry: ([u8; 32], u64, U256),
+    ) -> AdelResult<Accepted> {
+        let tip_height = self.get_chain_height();
+        let mut batch = WriteBatch::default();
+        let mut overlay = Overlay { db: self, changes: HashMap::new() };
+        let mut supply = self.get_total_supply_mined();
+        let mut disconnected = Vec::new();
+
+        // Newest first, so outputs created and spent above the fork vanish.
+        for height in (fork_height + 1..=tip_height).rev() {
+            let block = self
+                .get_block_by_height(height)?
+                .ok_or_else(|| AdelError::Storage(format!("missing block {height}")))?;
+            let hash = block.hash();
+            let undo = self
+                .get_undo(&hash)?
+                .ok_or_else(|| AdelError::Storage(format!("missing undo data {height}")))?;
+            for (outpoint, entry) in undo {
+                overlay.changes.insert(outpoint, Some(entry));
+            }
+            for tx in &block.transactions {
+                let txid = tx.txid();
+                for idx in 0..tx.outputs.len() {
+                    overlay.changes.insert((txid, idx as u16), None);
+                }
+                batch.delete_cf(&self.cf(CF_TRANSACTIONS), txid.0);
+            }
+            supply = supply.wrapping_sub(minted(&block));
+            batch.delete_cf(&self.cf(CF_BLOCKS), height_key(height));
+            batch.delete_cf(&self.cf(CF_BLOCK_INDEX), hash);
+            batch.delete_cf(&self.cf(CF_UNDO), hash);
+            batch.delete_cf(&self.cf(CF_CHECKPOINTS), height_key(height));
+            batch.put_cf(&self.cf(CF_SIDE_BLOCKS), hash, ser(&block)?);
+            disconnected.push(block);
+        }
+        disconnected.reverse();
+
+        for block in &connect {
+            let undo = match self.connect_to_overlay(block, &mut overlay) {
+                Ok(undo) => undo,
+                Err(e) => {
+                    self.invalid.lock().insert(block.hash());
+                    return Err(e);
+                }
+            };
+            supply = supply.wrapping_add(minted(block));
+            batch.delete_cf(&self.cf(CF_SIDE_BLOCKS), block.hash());
+            self.batch_put_active(&mut batch, block, &undo)?;
+        }
+
+        let (hash, height, work) = new_entry;
+        self.batch_put_chain_entry(&mut batch, &hash, height, work)?;
+        self.batch_put_utxos(&mut batch, &overlay)?;
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(height));
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH, hash);
+        batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
+        self.db.write(batch).map_err(|e| AdelError::Storage(e.to_string()))?;
+
+        if !disconnected.is_empty() {
+            info!(
+                fork_height,
+                rolled_back = disconnected.len(),
+                applied = connect.len(),
+                new_tip = height,
+                "chain reorganisation committed"
+            );
+        }
+        Ok(Accepted::Tip { connected: connect, disconnected })
+    }
+
+    /// Check every spend of `block` and apply it to `overlay`.
+    fn connect_to_overlay(&self, block: &Block, overlay: &mut Overlay<'_>) -> AdelResult<Undo> {
+        let height = block.height();
+        let mut undo = Undo::new();
+        let mut spent = HashSet::new();
+
+        for tx in &block.transactions {
             if !tx.is_coinbase() {
+                adel_consensus::check_transaction(tx, height, self.chain_id, overlay, &mut spent)?;
                 for input in &tx.inputs {
-                    let key = utxo_key(&input.prev_tx_hash.0, input.prev_output_idx as u32);
-                    batch.delete_cf(&self.cf(CF_UTXO), key);
-                    // Remove from address-UTXO index (pubkey_hash is the spender's address).
-                    let akey = addr_utxo_key(
-                        &input.pubkey_hash,
-                        &input.prev_tx_hash.0,
-                        input.prev_output_idx as u32,
-                    );
-                    batch.delete_cf(&self.cf(CF_ADDR_UTXO), akey);
+                    let outpoint = (input.prev_tx_hash, input.prev_output_idx);
+                    let entry = overlay
+                        .utxo(&outpoint)
+                        .ok_or_else(|| AdelError::Storage("spent output vanished".into()))?;
+                    undo.push((outpoint, entry));
+                    overlay.changes.insert(outpoint, None);
+                }
+            }
+            let txid = tx.txid();
+            for (idx, output) in tx.outputs.iter().enumerate() {
+                let outpoint = (txid, idx as u16);
+                if overlay.utxo(&outpoint).is_some() {
+                    return Err(ValidationError::Malformed("duplicate transaction id").into());
+                }
+                overlay.changes.insert(
+                    outpoint,
+                    Some(UtxoEntry {
+                        output: output.clone(),
+                        height,
+                        coinbase: tx.is_coinbase(),
+                    }),
+                );
+            }
+        }
+        Ok(undo)
+    }
+
+    fn batch_put_active(&self, batch: &mut WriteBatch, block: &Block, undo: &Undo) -> AdelResult<()> {
+        let height = block.height();
+        let hash = block.hash();
+        batch.put_cf(&self.cf(CF_BLOCKS), height_key(height), ser(block)?);
+        batch.put_cf(&self.cf(CF_BLOCK_INDEX), hash, height_key(height));
+        batch.put_cf(&self.cf(CF_UNDO), hash, ser(undo)?);
+        for tx in &block.transactions {
+            batch.put_cf(&self.cf(CF_TRANSACTIONS), tx.txid().0, ser(tx)?);
+        }
+        Ok(())
+    }
+
+    fn batch_put_utxos(&self, batch: &mut WriteBatch, overlay: &Overlay<'_>) -> AdelResult<()> {
+        for ((txid, idx), change) in &overlay.changes {
+            let key = utxo_key(&txid.0, u32::from(*idx));
+            match change {
+                Some(entry) => {
+                    batch.put_cf(&self.cf(CF_UTXO), key, ser(entry)?);
+                    let akey = addr_utxo_key(&entry.output.recipient_hash, &txid.0, u32::from(*idx));
+                    batch.put_cf(&self.cf(CF_ADDR_UTXO), akey, entry.output.amount.to_le_bytes());
+                }
+                None => {
+                    // Outputs created and spent inside this batch are not on disk.
+                    if let Some(old) = self.utxo(&(*txid, *idx)) {
+                        let akey = addr_utxo_key(&old.output.recipient_hash, &txid.0, u32::from(*idx));
+                        batch.delete_cf(&self.cf(CF_UTXO), key);
+                        batch.delete_cf(&self.cf(CF_ADDR_UTXO), akey);
+                    }
                 }
             }
         }
-
-        // Metadata — only advance the chain tip forward, never roll it back.
-        // This prevents a peer broadcasting a lower-height block from resetting
-        // META_KEY_CHAIN_HEIGHT and making the node appear to lose its history.
-        // Supply follows the same rule: only update when extending the tip.
-        if height >= current_height {
-            batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(height));
-            batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH,    &hash);
-            batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, new_supply.to_le_bytes());
-        }
-
-        self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
-        debug!(height, hash = %hex::encode(hash), txs = block.transactions.len(), "block written");
         Ok(())
+    }
+
+    fn batch_put_chain_entry(
+        &self,
+        batch: &mut WriteBatch,
+        hash: &[u8; 32],
+        height: u64,
+        work: U256,
+    ) -> AdelResult<()> {
+        let mut bytes = [0u8; 32];
+        work.to_big_endian(&mut bytes);
+        batch.put_cf(&self.cf(CF_CHAIN_INDEX), hash, ser(&(height, bytes))?);
+        Ok(())
+    }
+
+    /// Height and cumulative work of any stored block.
+    fn chain_entry(&self, hash: &[u8; 32]) -> AdelResult<Option<(u64, U256)>> {
+        let raw = self.db
+            .get_cf(&self.cf(CF_CHAIN_INDEX), hash)
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
+        raw.map(|b| {
+            let (height, work): (u64, [u8; 32]) = de(&b)?;
+            Ok((height, U256::from_big_endian(&work)))
+        })
+        .transpose()
+    }
+
+    /// Cumulative proof of work of the active chain.
+    pub fn get_chain_work(&self) -> AdelResult<U256> {
+        match self.best_hash()? {
+            Some(h) => Ok(self.chain_entry(&h.0)?.map(|e| e.1).unwrap_or_default()),
+            None => Ok(U256::zero()),
+        }
+    }
+
+    fn get_side_block(&self, hash: &[u8; 32]) -> AdelResult<Option<Block>> {
+        let raw = self.db
+            .get_cf(&self.cf(CF_SIDE_BLOCKS), hash)
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
+        raw.map(|bytes| de(&bytes)).transpose()
+    }
+
+    fn get_undo(&self, hash: &[u8; 32]) -> AdelResult<Option<Undo>> {
+        let raw = self.db
+            .get_cf(&self.cf(CF_UNDO), hash)
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
+        raw.map(|bytes| de(&bytes)).transpose()
+    }
+
+    /// Outputs that the active-chain block with this hash consumed.
+    pub fn get_spent_outputs(&self, hash: &[u8; 32]) -> AdelResult<HashMap<OutPoint, UtxoEntry>> {
+        Ok(self.get_undo(hash)?.unwrap_or_default().into_iter().collect())
     }
 
     // ── Block retrieval ───────────────────────────────────────────────────────
 
     /// Retrieve a full block by **chain height**.
-    pub fn get_block_by_height(&self, height: u64) -> BgdResult<Option<Block>> {
+    pub fn get_block_by_height(&self, height: u64) -> AdelResult<Option<Block>> {
         let raw = self.db
             .get_cf(&self.cf(CF_BLOCKS), height_key(height))
-            .map_err(|e| BgdError::Storage(e.to_string()))?;
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
         raw.map(|bytes| de(&bytes)).transpose()
     }
 
     /// Retrieve a full block by its **header hash**.
     ///
     /// Resolves hash → height via `block_index`, then reads from `blocks`.
-    pub fn get_block_by_hash(&self, hash: &[u8; 32]) -> BgdResult<Option<Block>> {
+    pub fn get_block_by_hash(&self, hash: &[u8; 32]) -> AdelResult<Option<Block>> {
         let Some(height) = self.hash_to_height(hash)? else { return Ok(None) };
         self.get_block_by_height(height)
     }
@@ -231,23 +553,16 @@ impl ChainDB {
     /// Look up an unspent transaction output.
     ///
     /// Returns `None` if the output has been spent or never existed.
-    pub fn get_utxo(&self, tx_hash: &[u8; 32], index: u32) -> BgdResult<Option<TxOutput>> {
-        let key = utxo_key(tx_hash, index);
-        let raw = self.db
-            .get_cf(&self.cf(CF_UTXO), key)
-            .map_err(|e| BgdError::Storage(e.to_string()))?;
-        raw.map(|bytes| de(&bytes)).transpose()
+    pub fn get_utxo(&self, tx_hash: &[u8; 32], index: u32) -> AdelResult<Option<TxOutput>> {
+        Ok(self.get_utxo_entry(tx_hash, index)?.map(|e| e.output))
     }
 
-    /// Mark an output as spent by deleting it from the UTXO set.
-    ///
-    /// Called by the mempool's UTXO view adapter when a transaction is
-    /// broadcast (optimistic spend) or by `insert_block`.
-    pub fn spend_utxo(&self, tx_hash: &[u8; 32], index: u32) -> BgdResult<()> {
-        let key = utxo_key(tx_hash, index);
-        self.db
-            .delete_cf(&self.cf(CF_UTXO), key)
-            .map_err(|e| BgdError::Storage(e.to_string()))
+    /// Like [`Self::get_utxo`], with the creation height and coinbase flag.
+    pub fn get_utxo_entry(&self, tx_hash: &[u8; 32], index: u32) -> AdelResult<Option<UtxoEntry>> {
+        let raw = self.db
+            .get_cf(&self.cf(CF_UTXO), utxo_key(tx_hash, index))
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
+        raw.map(|bytes| de(&bytes)).transpose()
     }
 
     // ── Chain state metadata ──────────────────────────────────────────────────
@@ -268,257 +583,13 @@ impl ChainDB {
             .unwrap_or_else(|e| { warn!("read total_supply: {e}"); 0 })
     }
 
-    /// Recompute `total_supply` by summing every coinbase output in the chain.
-    ///
-    /// Call this once after upgrading nodes that had the double-count bug.
-    /// Safe to call at any time; the result is written atomically.
-    pub fn repair_total_supply(&self) -> BgdResult<u64> {
-        let tip = self.get_chain_height();
-        let mut supply: u64 = 0;
-        for h in 0..=tip {
-            if let Some(block) = self.get_block_by_height(h)? {
-                if let Some(cb) = block.coinbase() {
-                    supply = supply.saturating_add(cb.outputs.iter().map(|o| o.amount).sum::<u64>());
-                }
-            }
-        }
-        let mut batch = WriteBatch::default();
-        batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
-        self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
-        info!(supply, tip, "total_supply repaired by scanning chain");
-        Ok(supply)
-    }
-
-    /// Rebuild `CF_UTXO` and `CF_ADDR_UTXO` from scratch by replaying every
-    /// stored block.
-    ///
-    /// Required after upgrading from a version where coinbase txids were not
-    /// unique (duplicate txids overwrote each other in the UTXO set).
-    /// Run with the node **stopped**.  Returns the number of unspent outputs.
-    pub fn reindex_utxos(&self) -> BgdResult<u64> {
-        let tip = self.get_chain_height();
-        let mut batch = WriteBatch::default();
-
-        // ── Step 1: clear existing UTXO entries ──────────────────────────────
-        for cf_name in [CF_UTXO, CF_ADDR_UTXO] {
-            let cf = self.cf(cf_name);
-            let mut raw = self.db.raw_iterator_cf_opt(&cf, ReadOptions::default());
-            raw.seek_to_first();
-            let mut keys: Vec<Vec<u8>> = Vec::new();
-            loop {
-                if !raw.valid() { break; }
-                if let Some(k) = raw.key() { keys.push(k.to_vec()); }
-                raw.next();
-            }
-            for k in keys {
-                batch.delete_cf(&self.cf(cf_name), k);
-            }
-        }
-
-        // ── Step 2: replay all blocks ─────────────────────────────────────────
-        let mut utxo_count: u64 = 0;
-        for h in 0..=tip {
-            if let Some(block) = self.get_block_by_height(h)? {
-                for tx in &block.transactions {
-                    let txid = tx.txid();
-                    for (idx, output) in tx.outputs.iter().enumerate() {
-                        let key  = utxo_key(&txid.0, idx as u32);
-                        let akey = addr_utxo_key(&output.recipient_hash, &txid.0, idx as u32);
-                        batch.put_cf(&self.cf(CF_UTXO),      key,  ser(output)?);
-                        batch.put_cf(&self.cf(CF_ADDR_UTXO), akey, output.amount.to_le_bytes());
-                        utxo_count += 1;
-                    }
-                    if !tx.is_coinbase() {
-                        for input in &tx.inputs {
-                            let key  = utxo_key(&input.prev_tx_hash.0, input.prev_output_idx as u32);
-                            let akey = addr_utxo_key(&input.pubkey_hash, &input.prev_tx_hash.0, input.prev_output_idx as u32);
-                            batch.delete_cf(&self.cf(CF_UTXO),      key);
-                            batch.delete_cf(&self.cf(CF_ADDR_UTXO), akey);
-                            utxo_count = utxo_count.saturating_sub(1);
-                        }
-                    }
-                }
-            }
-        }
-
-        self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
-        info!(utxo_count, tip, "UTXO index rebuilt");
-        Ok(utxo_count)
-    }
-
-    // ── Chain reorganisation ──────────────────────────────────────────────────
-
-    /// Replace all blocks above `fork_point` with `new_blocks`.
-    ///
-    /// The entire operation — rollback of old blocks **and** application of new
-    /// ones — is committed as a single `WriteBatch`, so the database is never
-    /// left in an intermediate state.
-    ///
-    /// ## Rollback
-    ///
-    /// For every block being removed (heights `fork_point+1` to
-    /// `current_height`, newest first):
-    /// * The block and its `block_index` entry are deleted.
-    /// * All transactions in the block are removed from the `transactions` CF.
-    /// * All outputs created by those transactions are deleted from `utxo`.
-    /// * Outputs **spent** by those transactions are restored to `utxo`,
-    ///   **provided** the source transaction is not itself part of the rollback
-    ///   range (intra-fork UTXOs are simply removed).
-    ///
-    /// ## Application
-    ///
-    /// New blocks are appended exactly as in `insert_block`.
-    pub fn reorganize_chain(&self, fork_point: u64, new_blocks: Vec<Block>) -> BgdResult<()> {
-        let current_height = self.get_chain_height();
-
-        // Nothing to do if the fork is at or beyond the current tip and no
-        // new blocks are provided.
-        if fork_point >= current_height && new_blocks.is_empty() {
-            debug!(fork_point, "reorganize_chain: no-op");
-            return Ok(());
-        }
-
-        // ── Phase 1: collect old blocks to roll back (read-only) ──────────────
-        let mut old_blocks: Vec<Block> = Vec::new();
-        for h in (fork_point + 1)..=current_height {
-            match self.get_block_by_height(h)? {
-                Some(b) => old_blocks.push(b),
-                None    => {
-                    warn!(height = h, "reorganize_chain: gap in chain, stopping rollback collection");
-                    break;
-                }
-            }
-        }
-
-        // ── Phase 2: identify intra-fork txids ───────────────────────────────
-        // UTXOs whose source transaction lives in the rollback range must NOT
-        // be restored (they were created within the fork and must be deleted
-        // along with everything else above the fork point).
-        let fork_txids: HashSet<[u8; 32]> = old_blocks
-            .iter()
-            .flat_map(|b| b.transactions.iter().map(|tx| tx.txid().0))
-            .collect();
-
-        // ── Phase 3: pre-read UTXOs that need to be restored ─────────────────
-        // We read from the DB before touching it so that the WriteBatch can
-        // restore the correct bytes.
-        let mut utxos_to_restore: Vec<([u8; 36], Vec<u8>)> = Vec::new();
-
-        for block in &old_blocks {
-            for tx in &block.transactions {
-                if tx.is_coinbase() { continue; }
-                for input in &tx.inputs {
-                    let src_txid = input.prev_tx_hash.0;
-                    // Skip if the source tx is also being rolled back.
-                    if fork_txids.contains(&src_txid) { continue; }
-
-                    let key = utxo_key(&src_txid, input.prev_output_idx as u32);
-                    // Source tx is from before the fork — look it up.
-                    match self.get_transaction(&input.prev_tx_hash)? {
-                        Some(orig_tx) => {
-                            let idx = input.prev_output_idx as usize;
-                            if let Some(output) = orig_tx.outputs.get(idx) {
-                                utxos_to_restore.push((key, ser(output)?));
-                            } else {
-                                warn!(
-                                    txid = %hex::encode(src_txid),
-                                    idx,
-                                    "reorg: output index out of range during rollback"
-                                );
-                            }
-                        }
-                        None => {
-                            warn!(
-                                txid = %hex::encode(src_txid),
-                                "reorg: source tx not found in transactions CF"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Phase 4: compute supply delta ────────────────────────────────────
-        let old_coinbase_sum: u64 = old_blocks
-            .iter()
-            .filter_map(|b| b.coinbase())
-            .flat_map(|cb| cb.outputs.iter())
-            .map(|o| o.amount)
-            .sum();
-        let new_coinbase_sum: u64 = new_blocks
-            .iter()
-            .filter_map(|b| b.coinbase())
-            .flat_map(|cb| cb.outputs.iter())
-            .map(|o| o.amount)
-            .sum();
-        let new_supply = self.get_total_supply_mined()
-            .saturating_sub(old_coinbase_sum)
-            .saturating_add(new_coinbase_sum);
-
-        // ── Phase 5: build the atomic WriteBatch ──────────────────────────────
-        let mut batch = WriteBatch::default();
-
-        // Roll back old blocks (process newest-first for clarity, order doesn't
-        // matter for WriteBatch atomicity).
-        for block in old_blocks.iter().rev() {
-            let height = block.height();
-            let hash   = block.hash();
-
-            batch.delete_cf(&self.cf(CF_BLOCKS),      height_key(height));
-            batch.delete_cf(&self.cf(CF_BLOCK_INDEX), &hash);
-
-            // If there was a checkpoint at this height, remove it too.
-            if block.is_checkpoint() {
-                batch.delete_cf(&self.cf(CF_CHECKPOINTS), height_key(height));
-            }
-
-            for tx in &block.transactions {
-                let txid = tx.txid();
-                batch.delete_cf(&self.cf(CF_TRANSACTIONS), &txid.0);
-                // Delete all outputs that were created by this tx.
-                for idx in 0..tx.outputs.len() {
-                    batch.delete_cf(&self.cf(CF_UTXO), utxo_key(&txid.0, idx as u32));
-                }
-            }
-        }
-
-        // Restore UTXOs that were spent by the rolled-back blocks.
-        for (key, val) in utxos_to_restore {
-            batch.put_cf(&self.cf(CF_UTXO), key, val);
-        }
-
-        // Apply new blocks.
-        for block in &new_blocks {
-            self.batch_write_block(&mut batch, block)?;
-        }
-
-        // Update chain-tip metadata.
-        let new_tip = new_blocks.last().map(|b| b.height()).unwrap_or(fork_point);
-        batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(new_tip));
-        batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, new_supply.to_le_bytes());
-        if let Some(tip_hash) = new_blocks.last().map(|b| b.hash()) {
-            batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH, &tip_hash);
-        }
-
-        self.db.write(batch).map_err(|e| BgdError::Storage(e.to_string()))?;
-
-        info!(
-            fork_point,
-            rolled_back = old_blocks.len(),
-            applied     = new_blocks.len(),
-            new_tip,
-            "chain reorganisation committed"
-        );
-        Ok(())
-    }
-
     // ── Transaction retrieval ─────────────────────────────────────────────────
 
     /// Look up a transaction by its id.
-    pub fn get_transaction(&self, txid: &TxId) -> BgdResult<Option<Transaction>> {
+    pub fn get_transaction(&self, txid: &TxId) -> AdelResult<Option<Transaction>> {
         let raw = self.db
             .get_cf(&self.cf(CF_TRANSACTIONS), &txid.0)
-            .map_err(|e| BgdError::Storage(e.to_string()))?;
+            .map_err(|e| AdelError::Storage(e.to_string()))?;
         raw.map(|bytes| de(&bytes)).transpose()
     }
 
@@ -528,28 +599,28 @@ impl ChainDB {
     ///
     /// The caller (consensus / node) is responsible for serialising the
     /// `Validator` struct into `data` before calling this method.
-    pub fn write_validator(&self, pubkey_hash: &[u8; 20], data: &[u8]) -> BgdResult<()> {
+    pub fn write_validator(&self, pubkey_hash: &[u8; 20], data: &[u8]) -> AdelResult<()> {
         self.db
             .put_cf(&self.cf(CF_VALIDATORS), pubkey_hash, data)
-            .map_err(|e| BgdError::Storage(e.to_string()))
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     /// Retrieve a raw serialised validator record.
-    pub fn get_validator(&self, pubkey_hash: &[u8; 20]) -> BgdResult<Option<Vec<u8>>> {
+    pub fn get_validator(&self, pubkey_hash: &[u8; 20]) -> AdelResult<Option<Vec<u8>>> {
         self.db
             .get_cf(&self.cf(CF_VALIDATORS), pubkey_hash)
-            .map_err(|e| BgdError::Storage(e.to_string()))
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     /// Iterate all validator records, returning raw `(pubkey_hash, data)` pairs.
     ///
     /// The caller is responsible for deserialising `data` (typically bincode).
-    pub fn list_validators(&self) -> BgdResult<Vec<([u8; 20], Vec<u8>)>> {
+    pub fn list_validators(&self) -> AdelResult<Vec<([u8; 20], Vec<u8>)>> {
         let cf = self.cf(CF_VALIDATORS);
         let iter = self.db.iterator_cf(&cf, rocksdb::IteratorMode::Start);
         let mut out = Vec::new();
         for item in iter {
-            let (k, v) = item.map_err(|e| BgdError::Storage(e.to_string()))?;
+            let (k, v) = item.map_err(|e| AdelError::Storage(e.to_string()))?;
             if k.len() == 20 {
                 let mut key = [0u8; 20];
                 key.copy_from_slice(&k);
@@ -564,47 +635,47 @@ impl ChainDB {
     /// Persist a serialised `FinalityCheckpoint` for the given height.
     ///
     /// The caller serialises the checkpoint (e.g. with `bincode`) before
-    /// calling this; the storage crate is independent of `bgd-consensus`.
-    pub fn write_checkpoint(&self, height: u64, data: &[u8]) -> BgdResult<()> {
+    /// calling this; the storage crate is independent of `adel-consensus`.
+    pub fn write_checkpoint(&self, height: u64, data: &[u8]) -> AdelResult<()> {
         self.db
             .put_cf(&self.cf(CF_CHECKPOINTS), height_key(height), data)
-            .map_err(|e| BgdError::Storage(e.to_string()))
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     /// Retrieve the raw bytes of a stored `FinalityCheckpoint`.
-    pub fn get_checkpoint(&self, height: u64) -> BgdResult<Option<Vec<u8>>> {
+    pub fn get_checkpoint(&self, height: u64) -> AdelResult<Option<Vec<u8>>> {
         self.db
             .get_cf(&self.cf(CF_CHECKPOINTS), height_key(height))
-            .map_err(|e| BgdError::Storage(e.to_string()))
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     // ── Metadata helpers ──────────────────────────────────────────────────────
 
-    /// Height of the chain tip.  Wraps `get_chain_height` in a `BgdResult`
+    /// Height of the chain tip.  Wraps `get_chain_height` in a `AdelResult`
     /// for uniform `?`-chaining in callers.
-    pub fn best_height(&self) -> BgdResult<u64> {
+    pub fn best_height(&self) -> AdelResult<u64> {
         Ok(self.get_chain_height())
     }
 
     /// Hash of the block at `height`, or `None` if the height is not yet mined.
-    pub fn get_hash_at_height(&self, height: u64) -> BgdResult<Option<Hash256>> {
+    pub fn get_hash_at_height(&self, height: u64) -> AdelResult<Option<Hash256>> {
         let block = self.get_block_by_height(height)?;
         Ok(block.map(|b| Hash256(b.hash())))
     }
 
     /// Look up a block by its header hash (thin wrapper over `get_block_by_hash`).
-    pub fn get_block(&self, hash: &Hash256) -> BgdResult<Option<Block>> {
+    pub fn get_block(&self, hash: &Hash256) -> AdelResult<Option<Block>> {
         self.get_block_by_hash(&hash.0)
     }
 
     /// Hash of the best (highest confirmed) block.
-    pub fn best_hash(&self) -> BgdResult<Option<Hash256>> {
+    pub fn best_hash(&self) -> AdelResult<Option<Hash256>> {
         let Some(bytes) = self.db
             .get_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH)
-            .map_err(|e| BgdError::Storage(e.to_string()))? else { return Ok(None) };
+            .map_err(|e| AdelError::Storage(e.to_string()))? else { return Ok(None) };
 
         if bytes.len() != 32 {
-            return Err(BgdError::Storage("best_hash: corrupt value".into()));
+            return Err(AdelError::Storage("best_hash: corrupt value".into()));
         }
         let mut arr = [0u8; 32];
         arr.copy_from_slice(&bytes);
@@ -612,17 +683,17 @@ impl ChainDB {
     }
 
     /// Write an arbitrary metadata value.
-    pub fn set_metadata(&self, key: &[u8], value: &[u8]) -> BgdResult<()> {
+    pub fn set_metadata(&self, key: &[u8], value: &[u8]) -> AdelResult<()> {
         self.db
             .put_cf(&self.cf(CF_METADATA), key, value)
-            .map_err(|e| BgdError::Storage(e.to_string()))
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     /// Read an arbitrary metadata value.
-    pub fn get_metadata(&self, key: &[u8]) -> BgdResult<Option<Vec<u8>>> {
+    pub fn get_metadata(&self, key: &[u8]) -> AdelResult<Option<Vec<u8>>> {
         self.db
             .get_cf(&self.cf(CF_METADATA), key)
-            .map_err(|e| BgdError::Storage(e.to_string()))
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     // ── UtxoView bridge ───────────────────────────────────────────────────────
@@ -630,7 +701,7 @@ impl ChainDB {
     /// Returns `true` iff the output exists in the UTXO set (not yet spent).
     ///
     /// Used by the mempool's `UtxoView` adapter; the node crate wraps
-    /// `ChainDB` in a thin struct that implements `bgd_mempool::UtxoView`.
+    /// `ChainDB` in a thin struct that implements `adel_mempool::UtxoView`.
     pub fn is_utxo_unspent(&self, tx_hash: &[u8; 32], output_idx: u32) -> bool {
         let key = utxo_key(tx_hash, output_idx);
         matches!(
@@ -639,106 +710,71 @@ impl ChainDB {
         )
     }
 
-    /// Return all unspent outputs for a given 20-byte address hash.
-    ///
-    /// Returns `(txid, output_idx, amount)` triples for all unspent outputs
-    /// owned by `addr`.
-    ///
-    /// Scans `CF_UTXO` directly (the authoritative unspent-output set) instead
-    /// of the `CF_ADDR_UTXO` secondary index, which has had persistent issues
-    /// with RocksDB prefix-extractor interaction returning only the first entry.
-    /// For a testnet with thousands of blocks this full scan is fast enough.
-    pub fn get_utxos_for_address(&self, addr: &[u8; 20]) -> BgdResult<Vec<(Hash256, u32, u64)>> {
-        let cf = self.cf(CF_UTXO);
+    /// Return up to [`MAX_ADDRESS_UTXOS`] unspent outputs of an address as
+    /// `(txid, output_idx, amount)`.
+    pub fn get_utxos_for_address(&self, addr: &[u8; 20]) -> AdelResult<Vec<(Hash256, u32, u64)>> {
         let mut results = Vec::new();
-        let mut raw = self.db.raw_iterator_cf_opt(&cf, ReadOptions::default());
-        raw.seek_to_first();
-        loop {
-            if !raw.valid() { break; }
-            let key = match raw.key() { Some(k) => k, None => break };
-            if key.len() >= 36 {
-                if let Some(val) = raw.value() {
-                    if let Ok(output) = de::<TxOutput>(val) {
-                        if &output.recipient_hash == addr {
-                            let txid = Hash256(key[..32].try_into().unwrap());
-                            let idx  = u32::from_le_bytes(key[32..36].try_into().unwrap());
-                            results.push((txid, idx, output.amount));
-                        }
-                    }
-                }
-            }
-            raw.next();
-        }
-        if let Err(e) = raw.status() {
-            return Err(BgdError::Storage(e.to_string()));
-        }
+        self.for_each_address_utxo(addr, |txid, idx, amount| {
+            results.push((txid, idx, amount));
+            results.len() < MAX_ADDRESS_UTXOS
+        })?;
         Ok(results)
     }
 
     /// Sum of all unspent output amounts for a given 20-byte address hash.
-    pub fn get_balance_for_address(&self, addr: &[u8; 20]) -> BgdResult<u64> {
-        Ok(self.get_utxos_for_address(addr)?.iter().map(|(_, _, a)| a).sum())
+    pub fn get_balance_for_address(&self, addr: &[u8; 20]) -> AdelResult<u64> {
+        let mut total = 0u64;
+        self.for_each_address_utxo(addr, |_, _, amount| {
+            total = total.saturating_add(amount);
+            true
+        })?;
+        Ok(total)
+    }
+
+    /// Walk the address index, touching only this address's keys.
+    fn for_each_address_utxo(
+        &self,
+        addr: &[u8; 20],
+        mut visit: impl FnMut(Hash256, u32, u64) -> bool,
+    ) -> AdelResult<()> {
+        let cf = self.cf(CF_ADDR_UTXO);
+        let mut opts = ReadOptions::default();
+        // The CF has a prefix extractor; total-order seek plus an explicit
+        // prefix check is correct regardless of it.
+        opts.set_total_order_seek(true);
+        let mut raw = self.db.raw_iterator_cf_opt(&cf, opts);
+        raw.seek(addr);
+        while let (Some(key), Some(value)) = (raw.key(), raw.value()) {
+            if key.len() != 56 || !key.starts_with(addr) {
+                break;
+            }
+            let mut txid = [0u8; 32];
+            txid.copy_from_slice(&key[20..52]);
+            let mut idx = [0u8; 4];
+            idx.copy_from_slice(&key[52..]);
+            let amount = <[u8; 8]>::try_from(value)
+                .map_err(|_| AdelError::Storage("corrupt address index".into()))?;
+            if !visit(Hash256(txid), u32::from_le_bytes(idx), u64::from_le_bytes(amount)) {
+                break;
+            }
+            raw.next();
+        }
+        raw.status().map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
 
     /// Resolve a block hash to its chain height via the `block_index` CF.
-    fn hash_to_height(&self, hash: &[u8; 32]) -> BgdResult<Option<u64>> {
+    fn hash_to_height(&self, hash: &[u8; 32]) -> AdelResult<Option<u64>> {
         let Some(bytes) = self.db
             .get_cf(&self.cf(CF_BLOCK_INDEX), hash)
-            .map_err(|e| BgdError::Storage(e.to_string()))? else { return Ok(None) };
+            .map_err(|e| AdelError::Storage(e.to_string()))? else { return Ok(None) };
 
         if bytes.len() != 8 {
-            return Err(BgdError::Storage("block_index: corrupt height value".into()));
+            return Err(AdelError::Storage("block_index: corrupt height value".into()));
         }
         let arr: [u8; 8] = bytes[..8].try_into().unwrap();
         Ok(Some(u64::from_be_bytes(arr)))
-    }
-
-    /// Write a block and all its sub-records into an existing `WriteBatch`.
-    ///
-    /// Extracted so that both `insert_block` and `reorganize_chain` share the
-    /// same logic without duplicating code.
-    fn batch_write_block(&self, batch: &mut WriteBatch, block: &Block) -> BgdResult<()> {
-        let height = block.height();
-        let hash   = block.hash();
-
-        batch.put_cf(&self.cf(CF_BLOCKS),      height_key(height), ser(block)?);
-        batch.put_cf(&self.cf(CF_BLOCK_INDEX), &hash,               height_key(height));
-
-        if block.is_genesis() {
-            batch.put_cf(&self.cf(CF_METADATA), META_KEY_GENESIS_HASH, &hash);
-        }
-
-        for tx in &block.transactions {
-            let txid = tx.txid();
-            batch.put_cf(&self.cf(CF_TRANSACTIONS), &txid.0, ser(tx)?);
-
-            for (idx, output) in tx.outputs.iter().enumerate() {
-                batch.put_cf(&self.cf(CF_UTXO), utxo_key(&txid.0, idx as u32), ser(output)?);
-                let akey = addr_utxo_key(&output.recipient_hash, &txid.0, idx as u32);
-                batch.put_cf(&self.cf(CF_ADDR_UTXO), akey, output.amount.to_le_bytes());
-            }
-
-            if !tx.is_coinbase() {
-                for input in &tx.inputs {
-                    batch.delete_cf(
-                        &self.cf(CF_UTXO),
-                        utxo_key(&input.prev_tx_hash.0, input.prev_output_idx as u32),
-                    );
-                    batch.delete_cf(
-                        &self.cf(CF_ADDR_UTXO),
-                        addr_utxo_key(
-                            &input.pubkey_hash,
-                            &input.prev_tx_hash.0,
-                            input.prev_output_idx as u32,
-                        ),
-                    );
-                }
-            }
-        }
-
-        Ok(())
     }
 
     /// Get a named column family handle, panicking if it was not opened.
@@ -749,29 +785,29 @@ impl ChainDB {
     }
 
     /// Read a u64 stored as 8-byte **big-endian** from a metadata CF.
-    fn read_u64_be(&self, cf_name: &str, key: &[u8]) -> BgdResult<u64> {
+    fn read_u64_be(&self, cf_name: &str, key: &[u8]) -> AdelResult<u64> {
         match self.db.get_cf(&self.cf(cf_name), key)
-            .map_err(|e| BgdError::Storage(e.to_string()))?
+            .map_err(|e| AdelError::Storage(e.to_string()))?
         {
             Some(bytes) if bytes.len() == 8 => {
                 let arr: [u8; 8] = bytes[..8].try_into().unwrap();
                 Ok(u64::from_be_bytes(arr))
             }
-            Some(_) => Err(BgdError::Storage(format!("{}: corrupt 8-byte value", hex::encode(key)))),
+            Some(_) => Err(AdelError::Storage(format!("{}: corrupt 8-byte value", hex::encode(key)))),
             None    => Ok(0),
         }
     }
 
     /// Read a u64 stored as 8-byte **little-endian** from a metadata CF.
-    fn read_u64_le(&self, cf_name: &str, key: &[u8]) -> BgdResult<u64> {
+    fn read_u64_le(&self, cf_name: &str, key: &[u8]) -> AdelResult<u64> {
         match self.db.get_cf(&self.cf(cf_name), key)
-            .map_err(|e| BgdError::Storage(e.to_string()))?
+            .map_err(|e| AdelError::Storage(e.to_string()))?
         {
             Some(bytes) if bytes.len() == 8 => {
                 let arr: [u8; 8] = bytes[..8].try_into().unwrap();
                 Ok(u64::from_le_bytes(arr))
             }
-            Some(_) => Err(BgdError::Storage(format!("{}: corrupt 8-byte value", hex::encode(key)))),
+            Some(_) => Err(AdelError::Storage(format!("{}: corrupt 8-byte value", hex::encode(key)))),
             None    => Ok(0),
         }
     }
@@ -781,6 +817,40 @@ impl ChainDB {
 
 /// Backward-compatible alias — prefer [`ChainDB`] in new code.
 pub type ChainStore = ChainDB;
+
+/// Coins a block adds to circulation: coinbase outputs minus the fees it
+/// recycles (the difference is the burned share).
+fn minted(block: &Block) -> u64 {
+    let coinbase = block.coinbase().map_or(0, |cb| {
+        cb.outputs.iter().fold(0u64, |a, o| a.saturating_add(o.amount))
+    });
+    coinbase.wrapping_sub(block.total_fees())
+}
+
+impl UtxoSource for ChainDB {
+    fn utxo(&self, outpoint: &OutPoint) -> Option<UtxoEntry> {
+        match self.get_utxo_entry(&outpoint.0 .0, u32::from(outpoint.1)) {
+            Ok(entry) => entry,
+            Err(e) => {
+                warn!("utxo view: {e}");
+                None
+            }
+        }
+    }
+}
+
+/// Headers of the active chain, for consensus rules (difficulty, MTP, seed).
+impl adel_consensus::ChainView for ChainDB {
+    fn header_at(&self, height: u64) -> Option<adel_core::block::BlockHeader> {
+        match self.get_block_by_height(height) {
+            Ok(b) => b.map(|b| b.header),
+            Err(e) => {
+                warn!(height, "chain view: read block: {e}");
+                None
+            }
+        }
+    }
+}
 
 // ── Per-CF option builder ─────────────────────────────────────────────────────
 
@@ -801,364 +871,15 @@ fn cf_opts(write_buffer_mb: usize) -> Options {
 
 // ── Serialisation helpers ─────────────────────────────────────────────────────
 
-fn ser<T: serde::Serialize>(value: &T) -> BgdResult<Vec<u8>> {
-    bincode::serialize(value).map_err(|e| BgdError::Storage(e.to_string()))
+fn ser<T: serde::Serialize>(value: &T) -> AdelResult<Vec<u8>> {
+    bincode::serialize(value).map_err(|e| AdelError::Storage(e.to_string()))
 }
 
-fn de<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> BgdResult<T> {
-    bincode::deserialize(bytes).map_err(|e| BgdError::Storage(e.to_string()))
+fn de<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> AdelResult<T> {
+    bincode::deserialize(bytes).map_err(|e| AdelError::Storage(e.to_string()))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use bgd_core::{
-        block::{Block, BlockHeader, ConsensusPhase},
-        params::genesis_difficulty_target,
-        transaction::{Transaction, TxFlags, TxInput, TxOutput},
-        Hash256,
-    };
-    use tempfile::TempDir;
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-    fn open_tmp() -> (TempDir, ChainDB) {
-        let dir = TempDir::new().unwrap();
-        let db  = ChainDB::open(dir.path()).unwrap();
-        (dir, db)
-    }
-
-    fn make_header(height: u64, prev_hash: [u8; 32]) -> BlockHeader {
-        BlockHeader {
-            version:          BlockHeader::VERSION,
-            prev_hash,
-            merkle_root:      [0u8; 32],
-            timestamp:        1_742_000_000_000 + height * 30_000,
-            height,
-            difficulty_target: genesis_difficulty_target(),
-            nonce:            0,
-            phase:            ConsensusPhase::ProofOfWork,
-        }
-    }
-
-    fn make_coinbase(height: u32, amount: u64) -> Transaction {
-        Transaction::coinbase(height, amount, [0xAB; 20])
-    }
-
-    fn make_block(height: u64, prev_hash: [u8; 32], coinbase_amount: u64) -> Block {
-        let cb = make_coinbase(height as u32, coinbase_amount);
-        Block {
-            header: make_header(height, prev_hash),
-            transactions: vec![cb],
-            validator_signatures: vec![],
-        }
-    }
-
-    fn make_spend_tx(prev_txid: Hash256, prev_idx: u16, fee: u64) -> Transaction {
-        Transaction {
-            version:      Transaction::VERSION,
-            flags:        TxFlags::empty(),
-            inputs:       vec![TxInput {
-                prev_tx_hash:    prev_txid,
-                prev_output_idx: prev_idx,
-                sequence:        0xFFFF_FFFF,
-                pubkey_hash:     [0u8; 20],
-                reserved:        0,
-            }],
-            outputs:      vec![TxOutput::new(1000, [0u8; 20])],
-            lock_time:    0,
-            fee,
-            signatures:   vec![],
-            coinbase_data: None,
-        }
-    }
-
-    // ── open ──────────────────────────────────────────────────────────────────
-
-    // ── Bincode diagnostics (run these first to isolate serialisation vs storage) ─
-
-    #[test]
-    fn bincode_block_roundtrip_no_rocksdb() {
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let bytes = bincode::serialize(&b0).unwrap();
-        eprintln!("Block serialised to {} bytes", bytes.len());
-        let decoded: Block = bincode::deserialize(&bytes).unwrap();
-        assert_eq!(decoded.height(), 0);
-        assert_eq!(decoded.hash(), b0.hash());
-    }
-
-    #[test]
-    fn raw_put_get_large_value() {
-        let (_dir, db) = open_tmp();
-        let b0  = make_block(0, [0u8; 32], 5_000_000_000);
-        let key = height_key(0);
-        let val = bincode::serialize(&b0).unwrap();
-        eprintln!("Storing {} bytes under key {:?}", val.len(), key);
-
-        // Direct put (bypass WriteBatch to isolate).
-        let cf = db.db.cf_handle(CF_BLOCKS).unwrap();
-        db.db.put_cf(&cf, key, &val).unwrap();
-
-        let got_cf = db.db.cf_handle(CF_BLOCKS).unwrap();
-        let retrieved = db.db.get_cf(&got_cf, key).unwrap().unwrap();
-        eprintln!("Retrieved {} bytes", retrieved.len());
-        assert_eq!(val, retrieved, "raw put/get must be a lossless roundtrip");
-
-        let decoded: Block = bincode::deserialize(&retrieved).unwrap();
-        assert_eq!(decoded.height(), 0);
-    }
-
-    // ── open ──────────────────────────────────────────────────────────────────
-
-    #[test]
-    fn open_creates_db() {
-        let (_dir, db) = open_tmp();
-        assert_eq!(db.get_chain_height(), 0);
-        assert_eq!(db.get_total_supply_mined(), 0);
-    }
-
-    #[test]
-    fn reopen_restores_state() {
-        let dir = TempDir::new().unwrap();
-        {
-            let db = ChainDB::open(dir.path()).unwrap();
-            let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-            db.insert_block(&b0).unwrap();
-        }
-        // Reopen and verify state persisted.
-        let db = ChainDB::open(dir.path()).unwrap();
-        assert_eq!(db.get_chain_height(), 0); // genesis height is 0
-        assert_eq!(db.get_total_supply_mined(), 5_000_000_000);
-    }
-
-    // ── insert_block ──────────────────────────────────────────────────────────
-
-    #[test]
-    fn insert_block_updates_metadata() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let b1 = make_block(1, b0.hash(), 5_000_000_000);
-        db.insert_block(&b0).unwrap();
-        db.insert_block(&b1).unwrap();
-        assert_eq!(db.get_chain_height(), 1);
-        assert_eq!(db.get_total_supply_mined(), 10_000_000_000);
-    }
-
-    #[test]
-    fn insert_block_creates_utxos() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let cb_txid = b0.transactions[0].txid();
-        db.insert_block(&b0).unwrap();
-
-        let utxo = db.get_utxo(&cb_txid.0, 0).unwrap();
-        assert!(utxo.is_some(), "coinbase UTXO must be created");
-        assert_eq!(utxo.unwrap().amount, 5_000_000_000);
-    }
-
-    #[test]
-    fn insert_block_spends_utxos() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let cb_txid = b0.transactions[0].txid();
-        db.insert_block(&b0).unwrap();
-
-        // Build a second block that spends the coinbase output.
-        let spend = make_spend_tx(cb_txid, 0, 1_000);
-        let b1 = Block {
-            header:              make_header(1, b0.hash()),
-            transactions:        vec![make_coinbase(1, 5_000_000_000), spend],
-            validator_signatures: vec![],
-        };
-        db.insert_block(&b1).unwrap();
-
-        assert!(db.get_utxo(&cb_txid.0, 0).unwrap().is_none(), "coinbase UTXO must be spent");
-    }
-
-    // ── get_block_by_height / get_block_by_hash ───────────────────────────────
-
-    #[test]
-    fn get_block_by_height_roundtrip() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        db.insert_block(&b0).unwrap();
-        let fetched = db.get_block_by_height(0).unwrap().unwrap();
-        assert_eq!(fetched.hash(), b0.hash());
-    }
-
-    #[test]
-    fn get_block_by_height_missing() {
-        let (_dir, db) = open_tmp();
-        assert!(db.get_block_by_height(99).unwrap().is_none());
-    }
-
-    #[test]
-    fn get_block_by_hash_roundtrip() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        db.insert_block(&b0).unwrap();
-        let fetched = db.get_block_by_hash(&b0.hash()).unwrap().unwrap();
-        assert_eq!(fetched.height(), 0);
-    }
-
-    #[test]
-    fn get_block_by_hash_missing() {
-        let (_dir, db) = open_tmp();
-        assert!(db.get_block_by_hash(&[0xFF; 32]).unwrap().is_none());
-    }
-
-    // ── get_utxo / spend_utxo ─────────────────────────────────────────────────
-
-    #[test]
-    fn spend_utxo_removes_entry() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let cb_txid = b0.transactions[0].txid();
-        db.insert_block(&b0).unwrap();
-
-        db.spend_utxo(&cb_txid.0, 0).unwrap();
-        assert!(db.get_utxo(&cb_txid.0, 0).unwrap().is_none());
-    }
-
-    #[test]
-    fn is_utxo_unspent_reflects_state() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let cb_txid = b0.transactions[0].txid();
-        db.insert_block(&b0).unwrap();
-
-        assert!(db.is_utxo_unspent(&cb_txid.0, 0));
-        db.spend_utxo(&cb_txid.0, 0).unwrap();
-        assert!(!db.is_utxo_unspent(&cb_txid.0, 0));
-    }
-
-    // ── reorganize_chain ──────────────────────────────────────────────────────
-
-    #[test]
-    fn reorg_rolls_back_and_applies_new_chain() {
-        let (_dir, db) = open_tmp();
-
-        // Main chain: genesis → b1 → b2
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let b1_main = make_block(1, b0.hash(), 5_000_000_000);
-        let b2_main = make_block(2, b1_main.hash(), 5_000_000_000);
-        db.insert_block(&b0).unwrap();
-        db.insert_block(&b1_main).unwrap();
-        db.insert_block(&b2_main).unwrap();
-        assert_eq!(db.get_chain_height(), 2);
-
-        // Fork chain: genesis → b1' → b2' (different nonces → different hashes)
-        let mut b1_fork_header = make_header(1, b0.hash());
-        b1_fork_header.nonce = 999;
-        let b1_fork = Block {
-            header: b1_fork_header,
-            transactions: vec![make_coinbase(1, 3_000_000_000)],
-            validator_signatures: vec![],
-        };
-        let b2_fork = make_block(2, b1_fork.hash(), 3_000_000_000);
-
-        // Reorg from fork_point = 0 (genesis).
-        db.reorganize_chain(0, vec![b1_fork.clone(), b2_fork.clone()]).unwrap();
-
-        assert_eq!(db.get_chain_height(), 2);
-        // New tip is b2_fork.
-        assert_eq!(db.best_hash().unwrap().unwrap().0, b2_fork.hash());
-
-        // Old main-chain blocks must be gone.
-        assert!(db.get_block_by_hash(&b1_main.hash()).unwrap().is_none());
-        assert!(db.get_block_by_hash(&b2_main.hash()).unwrap().is_none());
-
-        // New fork blocks must be present.
-        let fetched = db.get_block_by_height(1).unwrap().unwrap();
-        assert_eq!(fetched.hash(), b1_fork.hash());
-
-        // Supply should reflect the fork coinbases (5G genesis + 3G + 3G).
-        assert_eq!(db.get_total_supply_mined(), 5_000_000_000 + 3_000_000_000 * 2);
-    }
-
-    #[test]
-    fn reorg_restores_spent_utxos() {
-        let (_dir, db) = open_tmp();
-
-        // b0: coinbase output A
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        let cb0_txid = b0.transactions[0].txid();
-        db.insert_block(&b0).unwrap();
-
-        // b1_main: spends output A
-        let spend_a = make_spend_tx(cb0_txid, 0, 1_000);
-        let b1_main = Block {
-            header:              make_header(1, b0.hash()),
-            transactions:        vec![make_coinbase(1, 5_000_000_000), spend_a],
-            validator_signatures: vec![],
-        };
-        db.insert_block(&b1_main).unwrap();
-        // Output A is spent on main chain.
-        assert!(db.get_utxo(&cb0_txid.0, 0).unwrap().is_none());
-
-        // Reorg: replace b1_main with b1_fork (does NOT spend output A).
-        let mut b1_fork_header = make_header(1, b0.hash());
-        b1_fork_header.nonce = 42;
-        let b1_fork = Block {
-            header:              b1_fork_header,
-            transactions:        vec![make_coinbase(1, 5_000_000_000)],
-            validator_signatures: vec![],
-        };
-        db.reorganize_chain(0, vec![b1_fork]).unwrap();
-
-        // Output A must be restored since b1_main (which spent it) was rolled back.
-        let restored = db.get_utxo(&cb0_txid.0, 0).unwrap();
-        assert!(restored.is_some(), "UTXO A must be restored after reorg");
-        assert_eq!(restored.unwrap().amount, 5_000_000_000);
-    }
-
-    #[test]
-    fn reorg_noop_when_fork_at_tip() {
-        let (_dir, db) = open_tmp();
-        let b0 = make_block(0, [0u8; 32], 5_000_000_000);
-        db.insert_block(&b0).unwrap();
-
-        // fork_point == current_height, no new blocks → no-op
-        db.reorganize_chain(0, vec![]).unwrap();
-        assert_eq!(db.get_chain_height(), 0);
-    }
-
-    // ── Validators and checkpoints (raw bytes) ────────────────────────────────
-
-    #[test]
-    fn validator_write_read_roundtrip() {
-        let (_dir, db) = open_tmp();
-        let key  = [0x01u8; 20];
-        let data = b"serialised_validator_bytes";
-        db.write_validator(&key, data).unwrap();
-        assert_eq!(db.get_validator(&key).unwrap().unwrap(), data);
-    }
-
-    #[test]
-    fn checkpoint_write_read_roundtrip() {
-        let (_dir, db) = open_tmp();
-        let data = b"serialised_checkpoint_bytes";
-        db.write_checkpoint(10, data).unwrap();
-        assert_eq!(db.get_checkpoint(10).unwrap().unwrap(), data);
-    }
-
-    #[test]
-    fn checkpoint_missing() {
-        let (_dir, db) = open_tmp();
-        assert!(db.get_checkpoint(999).unwrap().is_none());
-    }
-
-    // ── Metadata passthrough ──────────────────────────────────────────────────
-
-    #[test]
-    fn metadata_set_get_roundtrip() {
-        let (_dir, db) = open_tmp();
-        db.set_metadata(b"my_key", b"my_value").unwrap();
-        assert_eq!(
-            db.get_metadata(b"my_key").unwrap().unwrap(),
-            b"my_value"
-        );
-    }
-}
+mod tests;

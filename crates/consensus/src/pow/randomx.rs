@@ -1,42 +1,54 @@
 //! RandomX integration (ASIC-resistant, CPU-friendly PoW hash function).
 //!
-//! ## Context reuse
+//! ## Light mode
 //!
-//! [`RandomXContext`] wraps a RandomX VM that can be reused across thousands of
-//! hash calls without re-paying the cache initialisation cost (~250 ms in light
-//! mode).  **Never** create a fresh context for every hash in a hot loop.
+//! ADEL uses RandomX in **light mode** (256 MiB cache, no 2 GiB dataset) for
+//! both mining and verification, so that low-memory devices can participate.
 //!
-//! ## Epoch key blocks
+//! ## Seed (key) blocks
 //!
-//! The RandomX dataset is rebuilt every [`KEY_BLOCK_INTERVAL`] blocks.  Callers
-//! must create a new context when crossing an epoch boundary.
+//! The RandomX cache is keyed by the hash of a *seed block*.  The seed changes
+//! every [`KEY_BLOCK_INTERVAL`] blocks, delayed by [`SEED_LAG`] blocks so that
+//! nodes can prepare the next cache before it is needed (same scheme as
+//! Monero).  Use [`seed_height`] to find the seed block for any height.
+//!
+//! ## Cache sharing
+//!
+//! Building a cache costs ~0.5 s and 256 MiB.  [`cache_for_seed`] keeps one
+//! process-wide cache for the current seed which is shared by every miner
+//! thread and by block verification.  Each thread then creates its own cheap
+//! [`RandomXContext`] (VM) on top of it.
 //!
 //! ## Feature flag
 //!
-//! When compiled **without** the `pow` feature, [`RandomXContext`] falls back to
-//! BLAKE3, letting the workspace compile without cmake or the C RandomX library.
-//! Enable RandomX with:
-//! ```text
-//! cargo build --features bgd-consensus/pow
-//! ```
+//! The `pow` feature (RandomX) is **enabled by default** and is required for
+//! consensus.  Building with `--no-default-features` replaces RandomX with a
+//! BLAKE3 stand-in that is only useful for fast unit tests; such a binary is
+//! NOT compatible with the network (see [`RANDOMX_ENABLED`]).
+
+use std::cell::RefCell;
+use std::sync::Mutex;
 
 #[cfg(feature = "pow")]
 use randomx_rs::{RandomXCache, RandomXFlag, RandomXVM};
 
-use bgd_core::Hash256;
+use adel_core::Hash256;
+
+/// `true` when the real RandomX hasher is compiled in (feature `pow`).
+pub const RANDOMX_ENABLED: bool = cfg!(feature = "pow");
 
 // ── Epoch constants ────────────────────────────────────────────────────────────
 
-/// RandomX dataset epoch length in blocks (~17 hours at 30 s/block).
-///
-/// The key used to seed the dataset changes every this many blocks; miners
-/// must rebuild their [`RandomXContext`] when crossing an epoch boundary.
+/// RandomX seed epoch length in blocks (~17 hours at 30 s/block).
 pub const KEY_BLOCK_INTERVAL: u64 = 2_048;
 
-/// Return the height of the key block that governs `height`.
+/// Delay (in blocks) between a seed block and the first height that uses it.
+pub const SEED_LAG: u64 = 64;
+
+/// Return the epoch boundary height at or below `height`.
 ///
 /// ```
-/// # use bgd_consensus::pow::randomx::key_block_height;
+/// # use adel_consensus::pow::randomx::key_block_height;
 /// assert_eq!(key_block_height(0),    0);
 /// assert_eq!(key_block_height(2047), 0);
 /// assert_eq!(key_block_height(2048), 2048);
@@ -46,52 +58,111 @@ pub fn key_block_height(height: u64) -> u64 {
     (height / KEY_BLOCK_INTERVAL) * KEY_BLOCK_INTERVAL
 }
 
-// ── RandomXContext — pow build ─────────────────────────────────────────────────
-
-/// A reusable hashing context bound to one RandomX key-block epoch.
+/// Height of the seed block whose hash keys RandomX for a block at `height`.
 ///
-/// Create once per epoch, then call [`hash`][Self::hash] for every nonce
-/// candidate without paying the VM initialisation cost on each call.
+/// Heights `0 ..= KEY_BLOCK_INTERVAL + SEED_LAG - 1` use the genesis block.
 ///
-/// # Thread safety
-///
-/// This type is `Send` but **not** `Sync`.  For multi-threaded mining each
-/// worker thread must own its own `RandomXContext`.
-///
-/// # Memory
-///
-/// Light mode (~256 MiB) is used by default.  The full dataset mode
-/// (~2 GiB) can be added in a future version for maximum hash throughput.
-#[cfg(feature = "pow")]
-pub struct RandomXContext {
-    // `vm` must be declared *before* `_cache` so Rust drops the VM first,
-    // releasing the C library's internal pointer to cache memory before the
-    // Box<RandomXCache> is freed.
-    vm: RandomXVM,
-    _cache: Box<RandomXCache>,
+/// ```
+/// # use adel_consensus::pow::randomx::seed_height;
+/// assert_eq!(seed_height(1),    0);
+/// assert_eq!(seed_height(2111), 0);
+/// assert_eq!(seed_height(2112), 2048);
+/// ```
+pub fn seed_height(height: u64) -> u64 {
+    key_block_height(height.saturating_sub(SEED_LAG))
 }
 
+// ── Shared cache handle ────────────────────────────────────────────────────────
+
+/// Cheaply clonable handle to an initialised RandomX cache for one seed.
+#[derive(Clone)]
+pub struct RandomXCacheHandle {
+    #[cfg(feature = "pow")]
+    cache: RandomXCache,
+    #[cfg(feature = "pow")]
+    flags: RandomXFlag,
+}
+
+// The RandomX cache is read-only after initialisation and the reference
+// implementation explicitly supports many VMs (one per thread) sharing one
+// cache.  `RandomXCache` is an `Arc` around the C pointer.
 #[cfg(feature = "pow")]
-impl RandomXContext {
-    /// Initialise a light-mode context keyed by `key_block_hash`.
-    ///
-    /// Takes ~250 ms on a modern CPU.  Call once per epoch, not per hash.
-    pub fn new_light(key: &Hash256) -> Self {
+unsafe impl Send for RandomXCacheHandle {}
+#[cfg(feature = "pow")]
+unsafe impl Sync for RandomXCacheHandle {}
+
+impl RandomXCacheHandle {
+    /// Initialise a new light-mode cache keyed by `seed` (~0.5 s, 256 MiB).
+    #[cfg(feature = "pow")]
+    pub fn new(seed: &Hash256) -> Self {
         let flags = RandomXFlag::get_recommended_flags();
-        let cache = Box::new(
-            RandomXCache::new(flags, &key.0)
-                .expect("RandomX: cache initialisation failed"),
-        );
-        // `cache` is heap-allocated via Box; the address is stable across moves.
-        // `RandomXVM` stores an internal raw pointer to the C randomx_cache
-        // object (not a Rust reference), so there is no Rust-level lifetime
-        // dependency after construction.
-        let vm = RandomXVM::new(flags, Some(&*cache), None)
-            .expect("RandomX: VM initialisation failed");
-        RandomXContext { vm, _cache: cache }
+        let cache = RandomXCache::new(flags, &seed.0)
+            .expect("RandomX: cache initialisation failed");
+        RandomXCacheHandle { cache, flags }
     }
 
-    /// Compute the RandomX hash of `input`.
+    /// BLAKE3 stand-in (no `pow` feature): nothing to initialise.
+    #[cfg(not(feature = "pow"))]
+    pub fn new(_seed: &Hash256) -> Self {
+        RandomXCacheHandle {}
+    }
+
+    /// Create a per-thread hashing VM on top of this cache.
+    #[cfg(feature = "pow")]
+    pub fn new_vm(&self) -> RandomXContext {
+        let vm = RandomXVM::new(self.flags, Some(self.cache.clone()), None)
+            .expect("RandomX: VM initialisation failed");
+        RandomXContext { vm }
+    }
+
+    /// BLAKE3 stand-in VM.
+    #[cfg(not(feature = "pow"))]
+    pub fn new_vm(&self) -> RandomXContext {
+        RandomXContext {}
+    }
+}
+
+/// Process-wide cache for the most recently used seed.
+static SEED_CACHE: Mutex<Option<(Hash256, RandomXCacheHandle)>> = Mutex::new(None);
+
+/// Return the shared cache for `seed`, building it if the seed changed.
+///
+/// Holding the lock while building guarantees the cache is built only once
+/// even when many threads ask for it at the same time.
+pub fn cache_for_seed(seed: &Hash256) -> RandomXCacheHandle {
+    let mut slot = SEED_CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((s, handle)) = slot.as_ref() {
+        if s == seed {
+            return handle.clone();
+        }
+    }
+    let handle = RandomXCacheHandle::new(seed);
+    *slot = Some((*seed, handle.clone()));
+    handle
+}
+
+// ── RandomXContext (VM) ────────────────────────────────────────────────────────
+
+/// A RandomX VM bound to one seed.  `Send` but not `Sync`: one per thread.
+pub struct RandomXContext {
+    #[cfg(feature = "pow")]
+    vm: RandomXVM,
+}
+
+// RandomXVM wraps a raw `*mut randomx_vm`; moving it to another thread is fine
+// as long as only one thread uses it at a time, which `&mut`-free single
+// ownership guarantees here (the type is not `Sync`).
+#[cfg(feature = "pow")]
+unsafe impl Send for RandomXContext {}
+
+impl RandomXContext {
+    /// Build a VM for `seed` using the shared process-wide cache.
+    pub fn new_light(seed: &Hash256) -> Self {
+        cache_for_seed(seed).new_vm()
+    }
+
+    /// Compute the PoW hash of `input`.
+    #[cfg(feature = "pow")]
     #[inline]
     pub fn hash(&self, input: &[u8]) -> Hash256 {
         let bytes = self.vm
@@ -101,46 +172,39 @@ impl RandomXContext {
         out.copy_from_slice(&bytes);
         Hash256(out)
     }
-}
 
-// RandomXVM wraps a raw `*mut randomx_vm` C pointer.  It is safe to move to
-// another thread as long as only one thread uses the VM at a time — which our
-// design guarantees (each worker owns its own context and never shares it).
-#[cfg(feature = "pow")]
-unsafe impl Send for RandomXContext {}
-
-// ── RandomXContext — BLAKE3 fallback (no pow feature) ─────────────────────────
-
-/// BLAKE3-backed fallback used when the `pow` feature is disabled.
-///
-/// Produces deterministic hashes for testing and for nodes that verify block
-/// structure without running a full RandomX computation.
-#[cfg(not(feature = "pow"))]
-pub struct RandomXContext;
-
-#[cfg(not(feature = "pow"))]
-impl RandomXContext {
-    /// Construct a BLAKE3 fallback context (key is unused).
-    pub fn new_light(_key: &Hash256) -> Self {
-        RandomXContext
-    }
-
-    /// Hash `input` using BLAKE3.
+    /// BLAKE3 stand-in hash (tests only).
+    #[cfg(not(feature = "pow"))]
     #[inline]
     pub fn hash(&self, input: &[u8]) -> Hash256 {
         Hash256::digest(input)
     }
 }
 
-// ── Convenience one-shot helper ────────────────────────────────────────────────
+// ── Verification helper ────────────────────────────────────────────────────────
 
-/// Compute a single RandomX (or BLAKE3 fallback) hash, allocating a fresh
-/// context each call.
+thread_local! {
+    /// Per-thread verification VM, reused while the seed stays the same.
+    static VERIFY_VM: RefCell<Option<(Hash256, RandomXContext)>> = const { RefCell::new(None) };
+}
+
+/// Compute the PoW hash of `input` under `seed`, reusing a per-thread VM.
 ///
-/// **Use only for one-off checks** (e.g. block validation).
-/// For mining hot-loops use [`RandomXContext`] directly.
-pub fn randomx_hash(key: &Hash256, input: &[u8]) -> Hash256 {
-    RandomXContext::new_light(key).hash(input)
+/// Intended for block verification (one hash per block).
+pub fn pow_hash(seed: &Hash256, input: &[u8]) -> Hash256 {
+    VERIFY_VM.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let fresh = !matches!(slot.as_ref(), Some((s, _)) if s == seed);
+        if fresh {
+            *slot = Some((*seed, RandomXContext::new_light(seed)));
+        }
+        slot.as_ref().map(|(_, vm)| vm.hash(input)).expect("VM just initialised")
+    })
+}
+
+/// One-shot hash (same result as [`pow_hash`]).
+pub fn randomx_hash(seed: &Hash256, input: &[u8]) -> Hash256 {
+    pow_hash(seed, input)
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -159,29 +223,46 @@ mod tests {
     }
 
     #[test]
+    fn seed_height_lags_epoch() {
+        assert_eq!(seed_height(0), 0);
+        assert_eq!(seed_height(KEY_BLOCK_INTERVAL + SEED_LAG - 1), 0);
+        assert_eq!(seed_height(KEY_BLOCK_INTERVAL + SEED_LAG), KEY_BLOCK_INTERVAL);
+        assert_eq!(seed_height(2 * KEY_BLOCK_INTERVAL + SEED_LAG), 2 * KEY_BLOCK_INTERVAL);
+        // The seed block is always strictly below the block that uses it.
+        for h in [1u64, 64, 2048, 2112, 5000, 1_000_000] {
+            assert!(seed_height(h) < h);
+        }
+    }
+
+    #[test]
     fn context_hash_deterministic() {
         let key = Hash256::ZERO;
         let ctx = RandomXContext::new_light(&key);
-        let h1 = ctx.hash(b"bitgold test input");
-        let h2 = ctx.hash(b"bitgold test input");
+        let h1 = ctx.hash(b"adel test input");
+        let h2 = ctx.hash(b"adel test input");
         assert_eq!(h1, h2, "same input must produce same hash");
     }
 
     #[test]
     fn context_hash_differs_for_different_inputs() {
         let ctx = RandomXContext::new_light(&Hash256::ZERO);
-        let h1 = ctx.hash(b"input_a");
-        let h2 = ctx.hash(b"input_b");
-        assert_ne!(h1, h2);
+        assert_ne!(ctx.hash(b"input_a"), ctx.hash(b"input_b"));
     }
 
     #[test]
-    fn standalone_randomx_hash_matches_context() {
+    fn pow_hash_matches_context() {
         let key = Hash256::digest(b"epoch_key");
         let input = b"header_bytes";
-        let ctx = RandomXContext::new_light(&key);
-        let h1 = ctx.hash(input);
-        let h2 = randomx_hash(&key, input);
-        assert_eq!(h1, h2);
+        let h1 = RandomXContext::new_light(&key).hash(input);
+        assert_eq!(h1, pow_hash(&key, input));
+        assert_eq!(h1, randomx_hash(&key, input));
+    }
+
+    #[cfg(feature = "pow")]
+    #[test]
+    fn different_seeds_give_different_hashes() {
+        let a = pow_hash(&Hash256::digest(b"seed_a"), b"same input");
+        let b = pow_hash(&Hash256::digest(b"seed_b"), b"same input");
+        assert_ne!(a, b);
     }
 }

@@ -1,5 +1,5 @@
 [package]
-name = "bgd-explorer"
+name = "adel-explorer"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -7,12 +7,12 @@ license.workspace = true
 description = "CLI blockchain explorer for Adel"
 
 [[bin]]
-name = "bgd-explorer"
+name = "adel-explorer"
 path = "src/main.rs"
 
 [dependencies]
-bgd-core    = { workspace = true }
-bgd-rpc     = { workspace = true }
+adel-core    = { workspace = true }
+adel-rpc     = { workspace = true }
 clap        = { workspace = true }
 reqwest     = { workspace = true }
 tokio       = { workspace = true }

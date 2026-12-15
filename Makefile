@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-#  BITGOLD — Makefile
+#  ADEL — Makefile
 # ─────────────────────────────────────────────────────────────────────────────
 
 CARGO        := cargo
@@ -26,11 +26,11 @@ build-release:
 
 ## Build only the node binary
 build-node:
-	$(CARGO) build -p bgd-node $(RELEASE_FLAGS)
+	$(CARGO) build -p adel-node $(RELEASE_FLAGS)
 
 ## Build only the wallet binary
 build-wallet:
-	$(CARGO) build -p bgd-wallet $(RELEASE_FLAGS)
+	$(CARGO) build -p adel-wallet $(RELEASE_FLAGS)
 
 # ── Test ─────────────────────────────────────────────────────────────────────
 
@@ -42,7 +42,7 @@ test:
 test-all:
 	$(CARGO) test --workspace $(CARGO_FLAGS) -- --include-ignored --nocapture
 
-## Run tests for a specific crate (usage: make test-crate CRATE=bgd-core)
+## Run tests for a specific crate (usage: make test-crate CRATE=adel-core)
 test-crate:
 	$(CARGO) test -p $(CRATE) -- --nocapture
 
@@ -85,7 +85,7 @@ bench:
 ## Start a full node (mainnet)
 run-node:
 	RUST_LOG=$(LOG_LEVEL) \
-	$(CARGO) run -p bgd-node $(RELEASE_FLAGS) -- \
+	$(CARGO) run -p adel-node $(RELEASE_FLAGS) -- \
 		run \
 		--data-dir $(DATA_DIR) \
 		--rpc-port $(RPC_PORT) \
@@ -94,7 +94,7 @@ run-node:
 ## Start a full node on testnet
 run-node-testnet:
 	RUST_LOG=$(LOG_LEVEL) \
-	$(CARGO) run -p bgd-node $(RELEASE_FLAGS) -- \
+	$(CARGO) run -p adel-node $(RELEASE_FLAGS) -- \
 		run \
 		--data-dir ./data/testnet \
 		--rpc-port 18332 \
@@ -104,7 +104,7 @@ run-node-testnet:
 ## Start the CPU miner (points to local node)
 run-miner:
 	RUST_LOG=$(LOG_LEVEL) \
-	$(CARGO) run -p bgd-node $(RELEASE_FLAGS) -- \
+	$(CARGO) run -p adel-node $(RELEASE_FLAGS) -- \
 		mine \
 		--rpc-url http://127.0.0.1:$(RPC_PORT) \
 		--threads 0
@@ -112,7 +112,7 @@ run-miner:
 ## Interactive wallet CLI
 run-wallet:
 	RUST_LOG=$(LOG_LEVEL) \
-	$(CARGO) run -p bgd-node $(RELEASE_FLAGS) -- \
+	$(CARGO) run -p adel-node $(RELEASE_FLAGS) -- \
 		wallet \
 		--data-dir $(DATA_DIR)
 
@@ -134,7 +134,7 @@ rpc-mempool:
 
 ## Generate a new genesis block configuration
 genesis:
-	$(CARGO) run -p bgd-node $(RELEASE_FLAGS) -- genesis --output genesis.json
+	$(CARGO) run -p adel-node $(RELEASE_FLAGS) -- genesis --output genesis.json
 
 ## Remove build artifacts
 clean:
@@ -160,7 +160,7 @@ update:
 
 help:
 	@echo ""
-	@echo "  BITGOLD — Available make targets"
+	@echo "  ADEL — Available make targets"
 	@echo "  ─────────────────────────────────"
 	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/## /  /'
 	@echo ""

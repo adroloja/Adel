@@ -1,10 +1,10 @@
 //! BFT vote types and aggregation.
 //!
 //! `BftVote` is the in-protocol message exchanged during a BFT round.
-//! `BftSignature` (in bgd-core) is the on-chain finality record written
+//! `BftSignature` (in adel-core) is the on-chain finality record written
 //! into checkpoint blocks after a round completes.
 
-use bgd_core::Hash256;
+use adel_core::Hash256;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -37,12 +37,12 @@ pub struct BftVote {
 impl BftVote {
     /// Canonical bytes over which the validator's signature is made.
     pub fn signing_bytes(&self) -> [u8; 32] {
-        bgd_core::block::BftSignature::signing_bytes(
+        adel_core::block::BftSignature::signing_bytes(
             &self.block_hash.0,
             self.round,
             match self.vote_type {
-                VoteType::Prevote   => bgd_core::block::BftVoteType::Prevote,
-                VoteType::Precommit => bgd_core::block::BftVoteType::Precommit,
+                VoteType::Prevote   => adel_core::block::BftVoteType::Prevote,
+                VoteType::Precommit => adel_core::block::BftVoteType::Precommit,
             },
         )
     }

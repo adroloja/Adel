@@ -1,4 +1,4 @@
-# BITGOLD — VPS Node Setup Guide
+# ADEL — VPS Node Setup Guide
 
 > Deploy a permanent bootstrap node on a Linux VPS so other miners can connect to the network.
 
@@ -63,8 +63,8 @@ sudo apt-get install -y build-essential pkg-config libssl-dev clang cmake
 ### 2.3 Copy the project to the WSL2 home
 
 ```bash
-cp -r /mnt/c/Users/YOUR_USERNAME/Desktop/Proyectos/bitgold ~/bitgold
-cd ~/bitgold
+cp -r /mnt/c/Users/YOUR_USERNAME/Desktop/Proyectos/adel ~/adel
+cd ~/adel
 ```
 
 ### 2.4 Build in release mode
@@ -76,14 +76,14 @@ cargo build --release
 Compilation takes 1–3 minutes. The binary is at:
 
 ```
-~/bitgold/target/release/btg
+~/adel/target/release/adel
 ```
 
 Verify it works:
 
 ```bash
-~/bitgold/target/release/btg --version
-# btg 0.1.0
+~/adel/target/release/adel --version
+# adel 0.1.0
 ```
 
 ---
@@ -93,7 +93,7 @@ Verify it works:
 From WSL2:
 
 ```bash
-scp ~/bitgold/target/release/btg root@YOUR_VPS_IP:/tmp/btg
+scp ~/adel/target/release/adel root@YOUR_VPS_IP:/tmp/adel
 ```
 
 ---
@@ -105,32 +105,32 @@ Connect to the VPS (`ssh root@YOUR_VPS_IP`) and run:
 ### 4.1 Install the binary
 
 ```bash
-mv /tmp/btg /usr/local/bin/btg
-chmod 755 /usr/local/bin/btg
+mv /tmp/adel /usr/local/bin/adel
+chmod 755 /usr/local/bin/adel
 
 # Verify
-btg --version
+adel --version
 ```
 
 ### 4.2 Create a dedicated system user
 
 ```bash
-useradd --system --no-create-home --shell /usr/sbin/nologin bitgold
+useradd --system --no-create-home --shell /usr/sbin/nologin adel
 ```
 
 ### 4.3 Create directories
 
 ```bash
-mkdir -p /etc/bitgold
-mkdir -p /var/lib/bitgold
-chown -R bitgold:bitgold /var/lib/bitgold
-chown -R bitgold:bitgold /etc/bitgold
+mkdir -p /etc/adel
+mkdir -p /var/lib/adel
+chown -R adel:adel /var/lib/adel
+chown -R adel:adel /etc/adel
 ```
 
 ### 4.4 Create the configuration file
 
 ```bash
-tee /etc/bitgold/node.toml > /dev/null <<'EOF'
+tee /etc/adel/node.toml > /dev/null <<'EOF'
 [network]
 listen_addr     = "0.0.0.0:30333"
 bootstrap_peers = []
@@ -153,40 +153,40 @@ EOF
 ## 5. Create the systemd Service
 
 ```bash
-tee /etc/systemd/system/bitgold.service > /dev/null <<'EOF'
+tee /etc/systemd/system/adel.service > /dev/null <<'EOF'
 [Unit]
-Description=BITGOLD Node
+Description=ADEL Node
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=bitgold
-Group=bitgold
-WorkingDirectory=/var/lib/bitgold
-ExecStart=/usr/local/bin/btg start --config /etc/bitgold/node.toml
+User=adel
+Group=adel
+WorkingDirectory=/var/lib/adel
+ExecStart=/usr/local/bin/adel start --config /etc/adel/node.toml
 Restart=on-failure
 RestartSec=10
 LimitNOFILE=65536
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=bitgold
+SyslogIdentifier=adel
 
 [Install]
 WantedBy=multi-user.target
 EOF
 ```
 
-> **CRITICAL:** `WorkingDirectory=/var/lib/bitgold` is mandatory.
+> **CRITICAL:** `WorkingDirectory=/var/lib/adel` is mandatory.
 > The node opens RocksDB at the relative path `./data/chaindb`.
-> Without this field the `bitgold` user cannot create the directory.
+> Without this field the `adel` user cannot create the directory.
 
 Enable and start:
 
 ```bash
 systemctl daemon-reload
-systemctl enable bitgold
-systemctl start bitgold
+systemctl enable adel
+systemctl start adel
 ```
 
 ---
@@ -196,7 +196,7 @@ systemctl start bitgold
 ### ufw (Ubuntu/Debian)
 
 ```bash
-ufw allow 30333/tcp comment "BITGOLD P2P"
+ufw allow 30333/tcp comment "ADEL P2P"
 ufw status
 ```
 
@@ -217,17 +217,17 @@ Port **8332 (RPC)** must remain closed to the internet. Access it only from loca
 ### Live logs
 
 ```bash
-journalctl -u bitgold -f
+journalctl -u adel -f
 ```
 
 Expected output on a clean start:
 
 ```
-INFO btg::node: no blocks found — inserting genesis block
-INFO btg::node: genesis block inserted hash=93548e0b...
-INFO bgd_network::swarm: listening addr=/ip4/0.0.0.0/tcp/30333
-INFO bgd_rpc::server: JSON-RPC server listening on http://127.0.0.1:8332
-INFO btg::node: BITGOLD node running. Press Ctrl-C to stop.
+INFO adel::node: no blocks found — inserting genesis block
+INFO adel::node: genesis block inserted hash=93548e0b...
+INFO adel_network::swarm: listening addr=/ip4/0.0.0.0/tcp/30333
+INFO adel_rpc::server: JSON-RPC server listening on http://127.0.0.1:8332
+INFO adel::node: ADEL node running. Press Ctrl-C to stop.
 WARN libp2p_kad: Failed to trigger bootstrap: No known peers.  ← normal if you are the first node
 ```
 
@@ -242,7 +242,7 @@ curl -s -X POST http://127.0.0.1:8332 \
 ### Service status
 
 ```bash
-systemctl status bitgold
+systemctl status adel
 ```
 
 ---
@@ -273,7 +273,7 @@ listen_addr = "127.0.0.1:8332"
 Start the miner:
 
 ```bash
-./btg start --config node.toml
+./adel start --config node.toml
 ```
 
 The miner will connect to the VPS bootstrap node and start syncing. Once synced it will begin mining.
@@ -289,10 +289,10 @@ The address other participants need is:
 The node's peer ID is shown in the logs at startup:
 
 ```
-INFO bgd_network::swarm: P2P node started peer_id=12D3KooW...
+INFO adel_network::swarm: P2P node started peer_id=12D3KooW...
 ```
 
-The peer ID is stable across restarts because it is persisted in `data/node_identity.key`.
+The peer ID is stable across restarts because it is persisted in `data/chaindb.node_identity.key` (named after the database directory, so several nodes can share a parent directory). It lives outside the database, so deleting `data/chaindb` to resync keeps the same peer ID. A legacy `data/node_identity.key` is migrated automatically on first start (renamed to `node_identity.key.migrated`); the peer ID does not change.
 
 ---
 
@@ -301,36 +301,36 @@ The peer ID is stable across restarts because it is persisted in `data/node_iden
 ### Service control
 
 ```bash
-systemctl start bitgold       # start
-systemctl stop bitgold        # stop
-systemctl restart bitgold     # restart
-systemctl status bitgold      # status
-journalctl -u bitgold -f      # live logs
-journalctl -u bitgold --since "1 hour ago"  # last hour of logs
+systemctl start adel       # start
+systemctl stop adel        # stop
+systemctl restart adel     # restart
+systemctl status adel      # status
+journalctl -u adel -f      # live logs
+journalctl -u adel --since "1 hour ago"  # last hour of logs
 ```
 
 ### Update the binary (new version)
 
 ```bash
 # In WSL2 on the development PC
-cd ~/bitgold
+cd ~/adel
 cargo build --release
-scp target/release/btg root@YOUR_VPS_IP:/tmp/btg
+scp target/release/adel root@YOUR_VPS_IP:/tmp/adel
 
 # On the VPS
-systemctl stop bitgold
-mv /tmp/btg /usr/local/bin/btg
-chmod 755 /usr/local/bin/btg
-systemctl start bitgold
-journalctl -u bitgold -f
+systemctl stop adel
+mv /tmp/adel /usr/local/bin/adel
+chmod 755 /usr/local/bin/adel
+systemctl start adel
+journalctl -u adel -f
 ```
 
 ### Reset the chain (start from genesis)
 
 ```bash
-systemctl stop bitgold
-rm -rf /var/lib/bitgold/data
-systemctl start bitgold
+systemctl stop adel
+rm -rf /var/lib/adel/data
+systemctl start adel
 ```
 
 ### Useful RPC queries
@@ -359,7 +359,7 @@ curl -s -X POST http://127.0.0.1:8332 \
 All blockchain data is stored in RocksDB at:
 
 ```
-/var/lib/bitgold/data/chaindb/
+/var/lib/adel/data/chaindb/
 ```
 
 | What is persisted | Where |
@@ -372,16 +372,16 @@ All blockchain data is stored in RocksDB at:
 | PoS validators | CF `validators` |
 | Metadata (height, supply) | CF `metadata` |
 | BFT checkpoints | CF `checkpoints` |
-| Node P2P identity | `data/node_identity.key` |
+| Node P2P identity | `data/chaindb.node_identity.key` |
 
 When the node restarts, all data is preserved. The mempool (pending transactions) is in-memory only and is rebuilt from the network after restart.
 
 ### Backup
 
 ```bash
-systemctl stop bitgold
-tar -czf bitgold-backup-$(date +%Y%m%d).tar.gz /var/lib/bitgold/data/
-systemctl start bitgold
+systemctl stop adel
+tar -czf adel-backup-$(date +%Y%m%d).tar.gz /var/lib/adel/data/
+systemctl start adel
 ```
 
 ---
@@ -390,18 +390,18 @@ systemctl start bitgold
 
 ### `Permission denied (os error 13)` on service start
 
-**Cause:** missing `WorkingDirectory` in the systemd service, or the directory does not belong to the `bitgold` user.
+**Cause:** missing `WorkingDirectory` in the systemd service, or the directory does not belong to the `adel` user.
 
 ```bash
 # Check ownership
-ls -la /var/lib/bitgold
+ls -la /var/lib/adel
 
 # Fix if needed
-chown -R bitgold:bitgold /var/lib/bitgold
+chown -R adel:adel /var/lib/adel
 
 # Check WorkingDirectory is set
-grep WorkingDirectory /etc/systemd/system/bitgold.service
-# must return: WorkingDirectory=/var/lib/bitgold
+grep WorkingDirectory /etc/systemd/system/adel.service
+# must return: WorkingDirectory=/var/lib/adel
 ```
 
 ### Node starts but does not connect to peers
@@ -423,13 +423,13 @@ nc -zv YOUR_VPS_IP 30333
 
 ```bash
 # See the last errors
-journalctl -u bitgold -n 50 --no-pager
+journalctl -u adel -n 50 --no-pager
 
 # Stop the restart loop
-systemctl stop bitgold
+systemctl stop adel
 
 # Test manually to see the real error
-sudo -u bitgold /usr/local/bin/btg start --config /etc/bitgold/node.toml
+sudo -u adel /usr/local/bin/adel start --config /etc/adel/node.toml
 ```
 
 ### Compilation fails in WSL2 with `PermissionDenied` in zstd-sys
@@ -438,8 +438,8 @@ sudo -u bitgold /usr/local/bin/btg start --config /etc/bitgold/node.toml
 
 ```bash
 # Copy the project to WSL2 home (ext4) and compile from there
-cp -r /mnt/c/Users/USERNAME/Desktop/Proyectos/bitgold ~/bitgold
-cd ~/bitgold
+cp -r /mnt/c/Users/USERNAME/Desktop/Proyectos/adel ~/adel
+cd ~/adel
 cargo build --release
 ```
 
@@ -450,20 +450,20 @@ cargo build --release
 ```
 [ ] WSL2 installed with Ubuntu
 [ ] Rust installed in WSL2 (rustup)
-[ ] Project copied to ~/bitgold (NOT to /mnt/c/)
+[ ] Project copied to ~/adel (NOT to /mnt/c/)
 [ ] cargo build --release successful
 [ ] Binary uploaded to VPS with scp
-[ ] /usr/local/bin/btg with permissions 755
-[ ] System user bitgold created
-[ ] /var/lib/bitgold and /etc/bitgold created with chown bitgold:bitgold
-[ ] /etc/bitgold/node.toml created with [network]/[storage]/[mining]/[rpc] sections
-[ ] /etc/systemd/system/bitgold.service created with WorkingDirectory=/var/lib/bitgold
-[ ] systemctl enable bitgold && systemctl start bitgold
+[ ] /usr/local/bin/adel with permissions 755
+[ ] System user adel created
+[ ] /var/lib/adel and /etc/adel created with chown adel:adel
+[ ] /etc/adel/node.toml created with [network]/[storage]/[mining]/[rpc] sections
+[ ] /etc/systemd/system/adel.service created with WorkingDirectory=/var/lib/adel
+[ ] systemctl enable adel && systemctl start adel
 [ ] TCP port 30333 open in ufw AND in the VPS provider's firewall panel
-[ ] journalctl -u bitgold -f shows "BITGOLD node running"
+[ ] journalctl -u adel -f shows "ADEL node running"
 [ ] curl to http://127.0.0.1:8332 responds to getchaininfo
 ```
 
 ---
 
-*BITGOLD Node Setup Guide — v0.1.0 — 2026-03-18*
+*ADEL Node Setup Guide — v0.1.0 — 2026-03-18*

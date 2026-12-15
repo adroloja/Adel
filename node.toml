@@ -1,6 +1,6 @@
 # Adel node configuration
 # Copy this file to your data directory and edit as needed.
-# Launch with: adl start --config node.toml
+# Launch with: adel start --config node.toml
 
 # ── Network ───────────────────────────────────────────────────────────────────
 
@@ -9,9 +9,9 @@
 listen_addr = "0.0.0.0:30333"
 
 # Multiaddr-format bootstrap peers.  Leave empty to rely on mDNS / Kademlia.
-bootstrap_peers = [
-  "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWDDFDsjL1cqqoZjAdGRU5Z5qaQ82n3DTjGc4FsKCmicFr",
-]
+# The previous public seed runs the old, incompatible chain format:
+# "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWDDFDsjL1cqqoZjAdGRU5Z5qaQ82n3DTjGc4FsKCmicFr"
+bootstrap_peers = []
 
 # Maximum total peer connections (inbound + outbound).
 max_peers = 128
@@ -44,13 +44,13 @@ enabled = true
 # Address and port for the JSON-RPC server.
 listen_addr = "127.0.0.1:8332"
 
-# Optional bearer token for authenticated admin endpoints.
-# Leave empty to disable authentication (safe for local nodes).
+# Bearer token required on every RPC request.  It may be empty only while
+# listen_addr is a loopback address.  The CLI and tools read ADEL_RPC_TOKEN.
 auth_token = ""
 
 # ── Consensus ─────────────────────────────────────────────────────────────────
 
 [consensus]
 # Minimum stake (satoshis) required to register as a validator.
-# Default: 1,000 ADL = 100,000,000,000 satoshis.
+# Default: 1,000 ADEL = 100,000,000,000 satoshis.
 min_validator_stake = 100000000000

@@ -6,8 +6,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bgd_mempool::Mempool;
-use bgd_storage::ChainStore;
+use adel_mempool::Mempool;
+use adel_storage::ChainStore;
 use tokio::time::{interval, Duration};
 use tracing::debug;
 
@@ -43,7 +43,7 @@ pub fn spawn_dashboard(
                 .map(|h| format!("{:.16}…", h.to_hex()))
                 .unwrap_or_else(|| "—".into());
 
-            let supply_bgd = supply as f64 / 1e8;
+            let supply_adel = supply as f64 / 1e8;
             let network    = if testnet { "testnet" } else { "mainnet" };
             let elapsed    = start.elapsed();
             let uptime     = format_duration(elapsed);
@@ -73,7 +73,7 @@ pub fn spawn_dashboard(
 ║  Adel Node  v{:<8}  [{:<8}]          PoW Phase          ║\n\
 ╠══════════════════════════════════════════════════════════════╣\n\
 ║  Height:  {:<12}  Best: {:<25}    ║\n\
-║  Supply:  {:<.8} ADL  ({} txs in mempool / {:.1} KB)  ║\n\
+║  Supply:  {:<.8} ADEL  ({} txs in mempool / {:.1} KB)  ║\n\
 ╠══════════════════════════════════════════════════════════════╣\n\
 ║  Mining:  {:<18}  ETA: {:<16}        ║\n\
 ╠══════════════════════════════════════════════════════════════╣\n\
@@ -84,7 +84,7 @@ pub fn spawn_dashboard(
                 network,
                 height,
                 best_hash,
-                supply_bgd,
+                supply_adel,
                 mp_info.tx_count,
                 mp_info.total_bytes as f64 / 1024.0,
                 hashrate_str,

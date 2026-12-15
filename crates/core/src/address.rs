@@ -2,7 +2,7 @@ use bech32::{Bech32m, Hrp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    error::{BgdError, BgdResult},
+    error::{AdelError, AdelResult},
     hash::Hash256,
     params::{
         ADDR_HRP_MAINNET, ADDR_HRP_TESTNET, ADDR_VERSION_MAINNET,
@@ -13,7 +13,7 @@ use crate::{
 /// A 25-byte canonical address (1 version + 20 hash + 4 checksum).
 ///
 /// Wire format: `version_byte || hash[20] || checksum[4]`
-/// Human format: Bech32m with HRP "btg" (mainnet) or "tbtg" (testnet)
+/// Human format: Bech32m with HRP "adel" (mainnet) or "tadel" (testnet)
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Address {
     /// 0x00 = mainnet, 0x6F = testnet
@@ -86,23 +86,23 @@ impl Address {
     }
 
     /// Decode from a Bech32m string.
-    pub fn from_bech32(s: &str) -> BgdResult<Self> {
+    pub fn from_bech32(s: &str) -> AdelResult<Self> {
         let (hrp, data) =
-            bech32::decode(s).map_err(|e| BgdError::InvalidAddress(e.to_string()))?;
+            bech32::decode(s).map_err(|e| AdelError::InvalidAddress(e.to_string()))?;
 
         let hrp_str = hrp.as_str();
         let version = match hrp_str {
             ADDR_HRP_MAINNET => ADDR_VERSION_MAINNET,
             ADDR_HRP_TESTNET => ADDR_VERSION_TESTNET,
             other => {
-                return Err(BgdError::InvalidAddress(format!(
+                return Err(AdelError::InvalidAddress(format!(
                     "unknown HRP: {other}"
                 )))
             }
         };
 
         if data.len() != 25 {
-            return Err(BgdError::InvalidAddress(format!(
+            return Err(AdelError::InvalidAddress(format!(
                 "expected 25 bytes, got {}",
                 data.len()
             )));
@@ -110,7 +110,7 @@ impl Address {
 
         let decoded_version = data[0];
         if decoded_version != version {
-            return Err(BgdError::UnknownAddressVersion(decoded_version));
+            return Err(AdelError::UnknownAddressVersion(decoded_version));
         }
 
         let mut hash = [0u8; 20];
@@ -126,7 +126,7 @@ impl Address {
         let expected = Hash256::double_digest(&payload);
 
         if checksum != expected.0[..CHECKSUM_SIZE] {
-            return Err(BgdError::AddressChecksumMismatch);
+            return Err(AdelError::AddressChecksumMismatch);
         }
 
         Ok(Address { version, hash, checksum })
@@ -142,10 +142,10 @@ impl Address {
     }
 
     /// Deserialize from 25-byte wire format.
-    pub fn from_bytes(bytes: &[u8; 25]) -> BgdResult<Self> {
+    pub fn from_bytes(bytes: &[u8; 25]) -> AdelResult<Self> {
         let version = bytes[0];
         if version != ADDR_VERSION_MAINNET && version != ADDR_VERSION_TESTNET {
-            return Err(BgdError::UnknownAddressVersion(version));
+            return Err(AdelError::UnknownAddressVersion(version));
         }
         let mut hash = [0u8; 20];
         hash.copy_from_slice(&bytes[1..21]);
@@ -184,7 +184,7 @@ mod tests {
         let fake_pk = vec![0xAB; 1_952];
         let addr = Address::from_pubkey(&fake_pk);
         let bech = addr.to_bech32();
-        assert!(bech.starts_with("btg1"));
+        assert!(bech.starts_with("adel1"));
         let decoded = Address::from_bech32(&bech).unwrap();
         assert_eq!(addr, decoded);
     }
@@ -200,7 +200,7 @@ mod tests {
     fn testnet_address_prefix() {
         let fake_pk = vec![0x01; 1_952];
         let addr = Address::from_pubkey_testnet(&fake_pk);
-        assert!(addr.to_bech32().starts_with("tbtg1"));
+        assert!(addr.to_bech32().starts_with("tadel1"));
     }
 
     #[test]
