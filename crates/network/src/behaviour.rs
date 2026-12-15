@@ -1,7 +1,6 @@
 //! Composite libp2p NetworkBehaviour and sync codec.
 
 use std::io;
-use async_trait::async_trait;
 use futures::prelude::{AsyncRead, AsyncWrite};
 use futures::AsyncReadExt;
 use futures::AsyncWriteExt;
@@ -45,7 +44,6 @@ pub const MAX_SYNC_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Clone, Default)]
 pub struct BincodeSyncCodec;
 
-#[async_trait]
 impl request_response::Codec for BincodeSyncCodec {
     type Protocol = StreamProtocol;
     type Request  = SyncRequest;

@@ -55,7 +55,7 @@ bech32        = "0.11"
 tokio = { version = "1", features = ["full"] }
 
 # Networking
-libp2p = { version = "0.54", features = [
+libp2p = { version = "0.57", features = [
     "tokio",
     "noise", "yamux", "tcp", "quic",
     "gossipsub", "kad", "mdns",
