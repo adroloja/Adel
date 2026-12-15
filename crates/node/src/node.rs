@@ -106,7 +106,7 @@ impl Node {
         swarm.update_local_height(store.get_chain_height()).await.ok();
 
         // Connect bootstrap peers from config.
-        for peer_addr in &cfg.network.bootstrap_peers {
+        for peer_addr in &bootstrap_peers(&cfg) {
             match peer_addr.parse::<libp2p::Multiaddr>() {
                 Ok(addr) => { let _ = swarm.connect(addr).await; }
                 Err(e)   => warn!(addr = %peer_addr, "invalid bootstrap addr: {e}"),
@@ -532,6 +532,19 @@ fn unix_now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// Peers to join the network through: the configured ones, or the built-in seeds
+/// of the selected network when none are configured (unless `--no-seeds`).
+fn bootstrap_peers(cfg: &NodeConfig) -> Vec<String> {
+    if !cfg.network.bootstrap_peers.is_empty() || cfg.no_default_seeds {
+        return cfg.network.bootstrap_peers.clone();
+    }
+    if cfg.testnet {
+        adel_network::NetworkConfig::testnet().seed_peers
+    } else {
+        adel_network::NetworkConfig::mainnet().seed_peers
+    }
+}
+
 fn build_network_config(cfg: &NodeConfig) -> anyhow::Result<NetworkConfig> {
     use adel_core::params::{NETWORK_MAGIC_MAINNET, NETWORK_MAGIC_TESTNET};
 
@@ -548,11 +561,7 @@ fn build_network_config(cfg: &NodeConfig) -> anyhow::Result<NetworkConfig> {
         chain_id:        cfg.chain_id(),
         listen_port:     listen.port(),
         network_magic:   if cfg.testnet { NETWORK_MAGIC_TESTNET } else { NETWORK_MAGIC_MAINNET },
-        seed_peers:      if cfg.network.bootstrap_peers.is_empty() && !cfg.testnet {
-            adel_network::NetworkConfig::mainnet().seed_peers
-        } else {
-            cfg.network.bootstrap_peers.clone()
-        },
+        seed_peers:      bootstrap_peers(cfg),
         max_outbound:    cfg.network.max_peers / 2,
         max_inbound:     cfg.network.max_peers / 2,
         min_connections: 4,

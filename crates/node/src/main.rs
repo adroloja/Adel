@@ -65,6 +65,10 @@ enum Commands {
         #[arg(long)]
         peer: Vec<String>,
 
+        /// Do not connect to the built-in seed nodes (private/isolated network or tests)
+        #[arg(long)]
+        no_seeds: bool,
+
         /// Enable CPU miner
         #[arg(long)]
         mine: bool,
@@ -197,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Commands::Start {
-            db_path, rpc_addr, listen_addr, peer,
+            db_path, rpc_addr, listen_addr, peer, no_seeds,
             mine, mine_threads, coinbase_address,
         } => {
             let default_db = PathBuf::from("./data/chaindb");
@@ -214,6 +218,7 @@ async fn main() -> anyhow::Result<()> {
                 cfg.network.listen_addr = addr;
             }
             cfg.testnet = cli.testnet;
+            cfg.no_default_seeds = no_seeds;
             if !peer.is_empty() {
                 cfg.network.bootstrap_peers = peer;
             }

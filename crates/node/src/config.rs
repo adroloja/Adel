@@ -43,6 +43,10 @@ pub struct NodeConfig {
     /// Set at runtime via `--testnet`; never written to TOML.
     #[serde(skip)]
     pub testnet: bool,
+
+    /// Set at runtime via `--no-seeds`: do not fall back to the built-in seed nodes.
+    #[serde(skip)]
+    pub no_default_seeds: bool,
 }
 
 // ── Sections ──────────────────────────────────────────────────────────────────
