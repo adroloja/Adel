@@ -37,7 +37,8 @@ adel-wallet    = { path = "crates/wallet" }
 adel-rpc       = { path = "crates/rpc" }
 
 # Post-quantum cryptography
-pqcrypto-dilithium = "0.5"
+# avx2 disabled on purpose: RUSTSEC-2026-0593 (AVX2 verifier accepts out-of-bound signatures -> consensus split risk)
+pqcrypto-dilithium = { version = "0.5", default-features = false }
 pqcrypto-kyber     = "0.8"
 pqcrypto-traits    = "0.3"
 
