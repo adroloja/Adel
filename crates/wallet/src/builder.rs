@@ -36,9 +36,27 @@ pub fn build_tx(
     utxos:    Vec<Utxo>,
     chain_id: u32,
 ) -> AdelResult<Transaction> {
+    build_multi_tx(keypair, &[(to, amount)], fee, utxos, chain_id)
+}
+
+/// Build **and sign** a transaction paying several recipients at once.
+///
+/// Same rules as [`build_tx`]: largest UTXOs first, change back to the
+/// sender, every input signed for `chain_id`. Used for batched payouts.
+pub fn build_multi_tx(
+    keypair:    &KeyPair,
+    recipients: &[([u8; 20], u64)],
+    fee:        u64,
+    utxos:      Vec<Utxo>,
+    chain_id:   u32,
+) -> AdelResult<Transaction> {
     let sender_hash = DilithiumPublicKey(keypair.public_key.clone()).address_hash();
-    if amount == 0 {
+    if recipients.is_empty() || recipients.iter().any(|(_, a)| *a == 0) {
         return Err(AdelError::Internal("amount must be greater than zero".into()));
+    }
+    let mut amount = 0u64;
+    for (_, a) in recipients {
+        amount = amount.checked_add(*a).ok_or(AdelError::OutputOverflow)?;
     }
     let target = amount.checked_add(fee).ok_or(AdelError::OutputOverflow)?;
 
@@ -67,7 +85,8 @@ pub fn build_tx(
         )));
     }
 
-    let mut outputs = vec![TxOutput::new(amount, to)];
+    let mut outputs: Vec<TxOutput> =
+        recipients.iter().map(|(to, a)| TxOutput::new(*a, *to)).collect();
     if total > target {
         outputs.push(TxOutput::new(total - target, sender_hash));
     }

@@ -11,6 +11,7 @@ members = [
     "crates/rpc",
     "crates/node",
     "tools/faucet",
+    "tools/pool",
     "tools/explorer",
     "tools/bench",
     "tools/genesis_generator",
@@ -83,6 +84,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # Error handling
 thiserror = "1"
 anyhow    = "1"
+
+# Pool accounting
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 # Utilities
 rand         = "0.8"
