@@ -1,4 +1,4 @@
-//! CRYSTALS-Dilithium3 post-quantum digital signatures.
+//! ML-DSA-65 (FIPS 204, formerly CRYSTALS-Dilithium3) post-quantum signatures.
 //!
 //! Implements **FIPS 204 (ML-DSA-65)**, NIST security level 3.
 //!
@@ -7,8 +7,8 @@
 //! | Object      | Size      | Notes                                  |
 //! |-------------|-----------|----------------------------------------|
 //! | Public key  | 1,952 B   | Needed to verify signatures            |
-//! | Secret key  | 4,000 B   | Zeroized on drop                       |
-//! | Signature   | 3,293 B   | ~50× larger than Ed25519 (64 B)        |
+//! | Secret key  | 4,032 B   | Zeroized on drop                       |
+//! | Signature   | 3,309 B   | ~50× larger than Ed25519 (64 B)        |
 //! | Address     |    32 B   | BLAKE3(public_key); base58check-encoded|
 //!
 //! ## Security
@@ -29,12 +29,16 @@
 //! **Backward-compat aliases** (used by `adel-wallet`):
 //! `DilithiumKeypair`, `DilithiumPublicKey`, `DilithiumSignature`
 
-use pqcrypto_dilithium::dilithium3::{self, DetachedSignature, PublicKey, SecretKey};
-use pqcrypto_traits::sign::{DetachedSignature as _, PublicKey as _, SecretKey as _};
+use fips204::ml_dsa_65::{self, PrivateKey, PublicKey};
+use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
 use zeroize::Zeroize;
+
+/// FIPS 204 context string. Fixed so signatures made for Adel cannot be
+/// replayed in any other protocol that uses ML-DSA-65 with another context.
+const SIG_CONTEXT: &[u8] = b"adel-tx-v1";
 
 // ── Sizes ─────────────────────────────────────────────────────────────────────
 
@@ -79,7 +83,7 @@ pub enum AddressError {
 
 // ── Signature newtype ─────────────────────────────────────────────────────────
 
-/// A detached Dilithium3 signature (3,293 bytes).
+/// A detached Dilithium3 signature (3,309 bytes).
 ///
 /// Produced by [`sign`] and verified by [`verify`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,21 +132,21 @@ impl fmt::Display for Signature {
 ///
 /// ## Sizes
 /// - `public_key`: 1,952 bytes
-/// - `secret_key`: 4,000 bytes (sensitive — never clone casually)
+/// - `secret_key`: 4,032 bytes (sensitive — never clone casually)
 pub struct KeyPair {
     /// Dilithium3 public key (1,952 bytes).
     pub public_key: Vec<u8>,
-    /// Dilithium3 secret key (4,000 bytes). Zeroized on drop.
+    /// Dilithium3 secret key (4,032 bytes). Zeroized on drop.
     pub secret_key: Vec<u8>,
 }
 
 impl KeyPair {
     /// Generate a fresh keypair using OS entropy (via the platform CSPRNG).
     pub fn generate() -> KeyPair {
-        let (pk, sk) = dilithium3::keypair();
+        let (pk, sk) = ml_dsa_65::KG::try_keygen().expect("OS RNG unavailable");
         KeyPair {
-            public_key: pk.as_bytes().to_vec(),
-            secret_key: sk.as_bytes().to_vec(),
+            public_key: pk.into_bytes().to_vec(),
+            secret_key: sk.into_bytes().to_vec(),
         }
     }
 
@@ -210,9 +214,14 @@ pub fn sign(message: &[u8], secret_key: &[u8]) -> Signature {
         "sign: secret_key must be {SK_SIZE} bytes, got {}",
         secret_key.len()
     );
-    let sk = SecretKey::from_bytes(secret_key).expect("length is validated above");
-    let detached = dilithium3::detached_sign(message, &sk);
-    Signature(detached.as_bytes().to_vec())
+    let sk_bytes: [u8; SK_SIZE] = secret_key.try_into().expect("length is validated above");
+    let sk = PrivateKey::try_from_bytes(sk_bytes).expect("malformed secret key");
+    // FIPS 204 deterministic variant (rnd = 0^32): the same message and key give
+    // the same signature, as with the previous Dilithium3 crate.
+    let sig = sk
+        .try_sign_with_seed(&[0u8; 32], message, SIG_CONTEXT)
+        .expect("context is within the 255-byte limit");
+    Signature(sig.to_vec())
 }
 
 /// Verify a Dilithium3 signature.
@@ -236,15 +245,16 @@ pub fn verify(message: &[u8], signature: &Signature, public_key: &[u8]) -> bool 
     if public_key.len() != PK_SIZE || signature.0.len() != SIG_SIZE {
         return false;
     }
-    let pk = match PublicKey::from_bytes(public_key) {
-        Ok(k) => k,
-        Err(_) => return false,
+    let (Ok(pk_bytes), Ok(sig_bytes)) = (
+        <[u8; PK_SIZE]>::try_from(public_key),
+        <[u8; SIG_SIZE]>::try_from(signature.0.as_slice()),
+    ) else {
+        return false;
     };
-    let sig = match DetachedSignature::from_bytes(&signature.0) {
-        Ok(s) => s,
-        Err(_) => return false,
+    let Ok(pk) = PublicKey::try_from_bytes(pk_bytes) else {
+        return false;
     };
-    dilithium3::verify_detached_signature(&sig, message, &pk).is_ok()
+    pk.verify(message, &sig_bytes, SIG_CONTEXT)
 }
 
 // ── Address ───────────────────────────────────────────────────────────────────
@@ -528,12 +538,12 @@ mod tests {
 
     #[test]
     fn two_signatures_of_same_message_are_deterministic() {
-        // Dilithium3 is deterministic (no random nonce in signing)
+        // Signing uses the FIPS 204 deterministic variant
         let kp   = KeyPair::generate();
         let msg  = b"determinism test";
         let sig1 = sign(msg, &kp.secret_key);
         let sig2 = sign(msg, &kp.secret_key);
-        assert_eq!(sig1.0, sig2.0, "Dilithium3 signing must be deterministic");
+        assert_eq!(sig1.0, sig2.0, "signing must be deterministic");
     }
 
     // ── Address ───────────────────────────────────────────────────────────────

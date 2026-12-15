@@ -11,7 +11,7 @@ description = "Post-quantum cryptography: Dilithium3, ML-KEM-768, BLAKE3"
 adel-core           = { workspace = true }
 
 # Post-quantum
-pqcrypto-dilithium = { workspace = true }
+fips204            = { workspace = true }
 pqcrypto-kyber     = { workspace = true }
 pqcrypto-traits    = { workspace = true }
 

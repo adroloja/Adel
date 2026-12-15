@@ -2,7 +2,7 @@
 
 > Post-Quantum Sound Money — PoW → PoS | Dilithium3 · BLAKE3 · RandomX
 
-ADEL is a Layer-1 cryptocurrency built from the ground up with post-quantum cryptography. Every signature uses **CRYSTALS-Dilithium3** (FIPS 204 ML-DSA-65), making it secure against both classical and quantum computers from day one.
+ADEL is a Layer-1 cryptocurrency built from the ground up with post-quantum cryptography. Every signature uses **ML-DSA-65** (FIPS 204, formerly CRYSTALS-Dilithium3), making it secure against both classical and quantum computers from day one.
 
 ---
 

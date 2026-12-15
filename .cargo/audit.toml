@@ -1,8 +1,0 @@
-[advisories]
-ignore = [
-    # pqcrypto-dilithium: the flaw is only in the AVX2 verifier. The workspace
-    # depends on it with default-features = false (see Cargo.toml), so the
-    # portable implementation is used. cargo-audit reads Cargo.lock and cannot
-    # see that. Re-check if the feature is ever re-enabled.
-    "RUSTSEC-2026-0593",
-]
