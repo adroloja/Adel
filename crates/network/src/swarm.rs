@@ -458,14 +458,14 @@ async fn handle_behaviour_event(
             let from = propagation_source;
             let is = |t: &IdentTopic| message.topic == TopicHash::from(t.hash());
             let event = if is(&topics.blocks) {
-                bincode::deserialize::<Block>(&message.data).ok().map(|block| {
+                adel_core::codec::decode::<Block>(&message.data).ok().map(|block| {
                     NetworkEvent::BlockGossip { from, message_id: message_id.clone(), block: Box::new(block) }
                 })
             } else if is(&topics.txs) {
-                bincode::deserialize::<TxAnnouncement>(&message.data).ok().map(|ann| {
+                adel_core::codec::decode::<TxAnnouncement>(&message.data).ok().map(|ann| {
                     NetworkEvent::TxGossip { from, message_id: message_id.clone(), tx: ann.tx }
                 })
-            } else if is(&topics.bft) && bincode::deserialize::<WireBftVote>(&message.data).is_ok() {
+            } else if is(&topics.bft) && adel_core::codec::decode::<WireBftVote>(&message.data).is_ok() {
                 // BFT is not wired into the node: neither relay nor penalise.
                 let _ = swarm.behaviour_mut().gossipsub.report_message_validation_result(
                     &message_id, &from, MessageAcceptance::Ignore,

@@ -83,11 +83,17 @@ pub struct RandomXCacheHandle {
     flags: RandomXFlag,
 }
 
-// The RandomX cache is read-only after initialisation and the reference
-// implementation explicitly supports many VMs (one per thread) sharing one
-// cache.  `RandomXCache` is an `Arc` around the C pointer.
+// SAFETY: the handle only holds a `RandomXCache` (an `Arc` around the C
+// `randomx_cache*`) and the init flags. The cache is filled once, before the
+// handle is built, and is never mutated afterwards: this code only reads it,
+// to create VMs. The RandomX reference implementation supports many VMs
+// (one per thread) reading one cache at the same time, so sharing the
+// pointer across threads is sound. Do not add a method that calls
+// `randomx_init_cache` or releases the cache while other threads hold the
+// handle. (Audit I-01; the interior of `randomx-rs` 1.4.1 was not reviewed.)
 #[cfg(feature = "pow")]
 unsafe impl Send for RandomXCacheHandle {}
+// SAFETY: see above; all `&self` access is read-only.
 #[cfg(feature = "pow")]
 unsafe impl Sync for RandomXCacheHandle {}
 
@@ -149,9 +155,11 @@ pub struct RandomXContext {
     vm: RandomXVM,
 }
 
-// RandomXVM wraps a raw `*mut randomx_vm`; moving it to another thread is fine
-// as long as only one thread uses it at a time, which `&mut`-free single
-// ownership guarantees here (the type is not `Sync`).
+// SAFETY: `RandomXVM` wraps a raw `*mut randomx_vm`, which has no thread
+// affinity: it may move to another thread as long as only one thread uses it
+// at a time. `RandomXContext` owns the VM exclusively and is deliberately not
+// `Sync`, so it cannot be shared, only moved. The VM reads the shared cache,
+// which is read-only (see `RandomXCacheHandle`). (Audit I-01)
 #[cfg(feature = "pow")]
 unsafe impl Send for RandomXContext {}
 

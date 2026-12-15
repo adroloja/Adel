@@ -58,7 +58,7 @@ use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 use thiserror::Error;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::mnemonic::Mnemonic;
 
@@ -100,7 +100,8 @@ struct WalletFile {
 // ── In-memory Keystore ────────────────────────────────────────────────────────
 
 /// Plaintext stored entry (only in memory, never written directly to disk).
-#[derive(Serialize, Deserialize)]
+// Zeroized on drop: `secret_key` is the hex of the raw secret key (audit B-04).
+#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 struct StoredKey {
     label:      String,
     public_key: String, // hex
@@ -210,13 +211,15 @@ impl Keystore {
                 secret_key: hex::encode(&kp.secret_key),
             })
             .collect();
-        let plaintext = serde_json::to_vec(&stored)
+        let mut plaintext = serde_json::to_vec(&stored)
             .map_err(|e| KeystoreError::Serialization(e.to_string()))?;
 
         // 7. Encrypt plaintext with data_key.
         let mut data_nonce = [0u8; 12];
         OsRng.fill_bytes(&mut data_nonce);
-        let data_ct = aes_encrypt(&data_key, &data_nonce, &plaintext)?;
+        let data_ct = aes_encrypt(&data_key, &data_nonce, &plaintext);
+        plaintext.zeroize();
+        let data_ct = data_ct?;
 
         // 8. Mnemonic identifier (first 8 bytes of BLAKE3(entropy)).
         let mnemonic_id = blake3::hash(&entropy);
@@ -302,7 +305,7 @@ impl Keystore {
         // Decrypt key data.
         let data_nonce = hex_to_bytes(&file.data_nonce)?;
         let data_ct    = hex_to_bytes(&file.data)?;
-        let plaintext  = aes_decrypt(&data_key, &data_nonce, &data_ct)
+        let mut plaintext = aes_decrypt(&data_key, &data_nonce, &data_ct)
             .map_err(|_| KeystoreError::DecryptionFailed)?;
 
         // Zeroize.
@@ -310,8 +313,10 @@ impl Keystore {
         data_ikm.zeroize();
 
         // Deserialize.
-        let stored: Vec<StoredKey> = serde_json::from_slice(&plaintext)
-            .map_err(|e| KeystoreError::Serialization(e.to_string()))?;
+        let stored = serde_json::from_slice::<Vec<StoredKey>>(&plaintext)
+            .map_err(|e| KeystoreError::Serialization(e.to_string()));
+        plaintext.zeroize();
+        let stored = stored?;
 
         let mut ks = Keystore::new();
         ks.mnemonic_entropy = Some(entropy);
@@ -319,12 +324,14 @@ impl Keystore {
         for entry in stored {
             let pk = hex::decode(&entry.public_key)
                 .map_err(|e| KeystoreError::Serialization(e.to_string()))?;
-            let sk = hex::decode(&entry.secret_key)
+            let mut sk = hex::decode(&entry.secret_key)
                 .map_err(|e| KeystoreError::Serialization(e.to_string()))?;
             let kp = KeyPair::from_bytes(&pk, &sk)
-                .map_err(|e| KeystoreError::Serialization(e.to_string()))?;
+                .map_err(|e| KeystoreError::Serialization(e.to_string()));
+            sk.zeroize();
+            let kp = kp?;
             let addr = adel_crypto::Address::from_pubkey(&kp.public_key);
-            ks.keys.insert(entry.label, (kp, addr));
+            ks.keys.insert(entry.label.clone(), (kp, addr));
         }
         Ok(ks)
     }

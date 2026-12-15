@@ -76,7 +76,7 @@ where T: AsyncRead + Unpin + Send, V: DeserializeOwned {
     if payload.len() != len as usize {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated frame"));
     }
-    bincode::deserialize(&payload)
+    adel_core::codec::decode(&payload)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 

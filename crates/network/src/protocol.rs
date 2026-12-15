@@ -162,6 +162,6 @@ impl Message {
 
     /// Deserialize from the payload slice (after stripping the 5-byte header).
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
-        bincode::deserialize(bytes)
+        adel_core::codec::decode(bytes)
     }
 }

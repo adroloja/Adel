@@ -412,7 +412,7 @@ async fn m_sendrawtransaction(ctx: &NodeContext, id: Value, params: Value) -> Js
         Ok(b) => b,
         Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
     };
-    let tx: Transaction = match bincode::deserialize(&raw) {
+    let tx: Transaction = match adel_core::codec::decode(&raw) {
         Ok(t) => t,
         Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
     };
@@ -642,7 +642,7 @@ async fn m_submitblock(ctx: &NodeContext, id: Value, params: Value) -> JsonRpcRe
         Ok(b) => b,
         Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
     };
-    let block: Block = match bincode::deserialize(&raw) {
+    let block: Block = match adel_core::codec::decode(&raw) {
         Ok(b) => b,
         Err(e) => return JsonRpcResponse::invalid_params(id, e.to_string()),
     };
@@ -676,7 +676,7 @@ async fn m_getvalidators(ctx: &NodeContext, id: Value) -> JsonRpcResponse {
     let entries: Vec<ValidatorEntry> = raw_list
         .into_iter()
         .filter_map(|(key, data)| {
-            let v: adel_consensus::pos::staking::Validator = bincode::deserialize(&data).ok()?;
+            let v: adel_consensus::pos::staking::Validator = adel_core::codec::decode(&data).ok()?;
             Some(ValidatorEntry {
                 pubkey_hash:    hex::encode(key),
                 stake:          v.stake,
@@ -710,7 +710,7 @@ async fn m_getvalidatorinfo(ctx: &NodeContext, id: Value, params: Value) -> Json
         Err(e)      => return JsonRpcResponse::internal(id, e.to_string()),
     };
 
-    let v: adel_consensus::pos::staking::Validator = match bincode::deserialize(&raw) {
+    let v: adel_consensus::pos::staking::Validator = match adel_core::codec::decode(&raw) {
         Ok(val) => val,
         Err(e)  => return JsonRpcResponse::internal(id, format!("deserialize validator: {e}")),
     };

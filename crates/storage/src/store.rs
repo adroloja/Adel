@@ -245,7 +245,7 @@ impl ChainDB {
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(0));
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH, hash);
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
-        self.db.write(batch).map_err(|e| AdelError::Storage(e.to_string()))
+        self.commit(batch)
     }
 
     // ── Block acceptance and fork choice ──────────────────────────────────────
@@ -299,7 +299,7 @@ impl ChainDB {
             let mut batch = WriteBatch::default();
             batch.put_cf(&self.cf(CF_SIDE_BLOCKS), hash, ser(block)?);
             self.batch_put_chain_entry(&mut batch, &hash, height, work)?;
-            self.db.write(batch).map_err(|e| AdelError::Storage(e.to_string()))?;
+            self.commit(batch)?;
             debug!(height, hash = %hex::encode(hash), "side-chain block stored");
             return Ok(Accepted::SideChain);
         }
@@ -393,7 +393,7 @@ impl ChainDB {
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_CHAIN_HEIGHT, height_key(height));
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_BEST_HASH, hash);
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
-        self.db.write(batch).map_err(|e| AdelError::Storage(e.to_string()))?;
+        self.commit(batch)?;
 
         if !disconnected.is_empty() {
             info!(
@@ -442,6 +442,16 @@ impl ChainDB {
             }
         }
         Ok(undo)
+    }
+
+    /// Write a batch and fsync the WAL: a power cut must not lose blocks the
+    /// node already acknowledged to its peers (audit B-04).
+    fn commit(&self, batch: WriteBatch) -> AdelResult<()> {
+        let mut opts = rocksdb::WriteOptions::default();
+        opts.set_sync(true);
+        self.db
+            .write_opt(batch, &opts)
+            .map_err(|e| AdelError::Storage(e.to_string()))
     }
 
     fn batch_put_active(&self, batch: &mut WriteBatch, block: &Block, undo: &Undo) -> AdelResult<()> {
@@ -876,7 +886,7 @@ fn ser<T: serde::Serialize>(value: &T) -> AdelResult<Vec<u8>> {
 }
 
 fn de<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> AdelResult<T> {
-    bincode::deserialize(bytes).map_err(|e| AdelError::Storage(e.to_string()))
+    adel_core::codec::decode(bytes).map_err(|e| AdelError::Storage(e.to_string()))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
