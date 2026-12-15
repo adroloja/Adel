@@ -16,3 +16,6 @@ wallet.dat.tmp
 faucet_keypair.json
 *.node_identity.key
 AUDITORIA_SEGURIDAD.md
+
+# Local assistant settings: never commit
+.claude/
