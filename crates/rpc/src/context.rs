@@ -21,6 +21,8 @@ pub struct NodeContext {
     pub peer_count: Arc<AtomicU64>,
     /// Optional Bearer token required in the `Authorization` header.
     pub auth_token: Option<String>,
+    /// True on testnet; only reported by `GET /status`.
+    pub testnet: bool,
     /// Where to report tip changes caused by `submitblock`, so the node can
     /// update the mempool and miner and relay the blocks.
     pub tip_changes: Option<tokio::sync::mpsc::Sender<TipChange>>,
@@ -42,6 +44,7 @@ impl NodeContext {
             hashrate:   Arc::new(AtomicU64::new(0)),
             peer_count: Arc::new(AtomicU64::new(0)),
             auth_token: None,
+            testnet: false,
             tip_changes: None,
         }
     }

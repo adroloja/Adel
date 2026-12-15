@@ -105,6 +105,7 @@ impl RpcServer {
         let app = Router::new()
             .route("/", post(handle_rpc))
             .route("/health", get(health_handler))
+            .route("/status", get(status_handler))
             .route("/openapi.json", get(openapi_handler))
             .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES))
             .with_state(state);
@@ -120,6 +121,22 @@ impl RpcServer {
         .await?;
         Ok(())
     }
+}
+
+// ── Public status ─────────────────────────────────────────────────────────────
+
+/// `GET /status`: read-only chain statistics for dashboards. No token needed
+/// (nothing private in it); allowed from any origin so a web page can fetch it.
+async fn status_handler(State(state): State<AppState>) -> Response {
+    let body = crate::status::status(&state.ctx).await;
+    (
+        [
+            (axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            (axum::http::header::CACHE_CONTROL, "public, max-age=5"),
+        ],
+        Json(body),
+    )
+        .into_response()
 }
 
 // ── Health check ──────────────────────────────────────────────────────────────

@@ -159,6 +159,7 @@ impl Node {
             );
             ctx.swarm = Some(Arc::clone(&swarm));
             ctx.auth_token = auth_token.clone();
+            ctx.testnet = cfg.testnet;
             ctx.tip_changes = Some(tip_change_tx.clone());
             // Mirror the miner's live hashrate into the RPC context.
             {
