@@ -49,6 +49,9 @@ async fn check_blocks(shared: &Arc<Shared>) -> Result<()> {
 
 // ── Payouts ───────────────────────────────────────────────────────────────────
 
+/// Rounds in a row the node must refuse a payout before it is given up.
+const MAX_REFUSALS: u32 = 5;
+
 pub async fn run_payouts(shared: Arc<Shared>, keypair: Arc<KeyPair>) {
     loop {
         tokio::time::sleep(Duration::from_secs(shared.cfg.payout_interval)).await;
@@ -66,14 +69,24 @@ pub async fn payout_round(shared: &Arc<Shared>, keypair: &KeyPair) -> Result<()>
     // 1. Settle what is already out there.
     let open = shared.db.lock().unwrap().payouts_not_confirmed()?;
     for row in &open {
-        if shared.rpc.tx_confirmed(&row.txid).await {
-            shared.db.lock().unwrap().set_payout_status(row.id, "confirmed")?;
-            info!(txid = %row.txid, "payout confirmed");
-            continue;
+        match shared.rpc.tx_confirmed(&row.txid).await {
+            Ok(true) => {
+                shared.db.lock().unwrap().set_payout_status(row.id, "confirmed")?;
+                shared.send_refusals.lock().unwrap().remove(&row.id);
+                info!(txid = %row.txid, "payout confirmed");
+                continue;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                // Cannot tell: do nothing this round, in particular never refund.
+                warn!(txid = %row.txid, "node unreachable, payout left as is: {e}");
+                return Ok(());
+            }
         }
         // Not in a block: (re)broadcast. "Already known" errors are harmless.
         match shared.rpc.send_raw(&row.raw_hex).await {
             Ok(_) => {
+                shared.send_refusals.lock().unwrap().remove(&row.id);
                 if row.status == "pending" {
                     shared.db.lock().unwrap().set_payout_status(row.id, "sent")?;
                     info!(txid = %row.txid, "payout broadcast");
@@ -83,6 +96,25 @@ pub async fn payout_round(shared: &Arc<Shared>, keypair: &KeyPair) -> Result<()>
             Err(e) if e.to_string().contains("already in the mempool") => {
                 if row.status == "pending" {
                     shared.db.lock().unwrap().set_payout_status(row.id, "sent")?;
+                }
+            }
+            Err(e) if crate::rpc::is_rejection(&e) => {
+                let n = {
+                    let mut m = shared.send_refusals.lock().unwrap();
+                    let c = m.entry(row.id).or_insert(0);
+                    *c += 1;
+                    *c
+                };
+                warn!(txid = %row.txid, refusals = n, "node refused the payout: {e}");
+                // A payout the node keeps refusing would block all later ones
+                // and hold the miners' money. Only a refusal is a verdict (a
+                // network error is not), and it is re-checked that the
+                // transaction is not in a block, so this cannot pay twice.
+                if n >= MAX_REFUSALS && matches!(shared.rpc.tx_confirmed(&row.txid).await, Ok(false)) {
+                    if shared.db.lock().unwrap().fail_payout(row.id)? {
+                        shared.send_refusals.lock().unwrap().remove(&row.id);
+                        error!(txid = %row.txid, "payout failed for good: balances restored");
+                    }
                 }
             }
             Err(e) => warn!(txid = %row.txid, "payout rebroadcast: {e}"),

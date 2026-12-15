@@ -4,6 +4,24 @@ use anyhow::{anyhow, bail, Result};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
+/// The node answered and refused the request (as opposed to being unreachable).
+/// A refusal is a verdict; a transport error says nothing about the request.
+#[derive(Debug)]
+pub struct RpcRejected(pub String);
+
+impl std::fmt::Display for RpcRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RpcRejected {}
+
+/// True if `e` is a refusal from the node, not a network failure.
+pub fn is_rejection(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<RpcRejected>().is_some()
+}
+
 pub struct Rpc {
     url: String,
     token: Option<String>,
@@ -53,7 +71,7 @@ impl Rpc {
             .json()
             .await?;
         if let Some(err) = resp.get("error").filter(|e| !e.is_null()) {
-            bail!("RPC {method}: {err}");
+            return Err(RpcRejected(format!("RPC {method}: {err}")).into());
         }
         serde_json::from_value(resp.get("result").cloned().unwrap_or(Value::Null))
             .map_err(|e| anyhow!("RPC {method}: bad result: {e}"))
@@ -84,8 +102,13 @@ impl Rpc {
         self.call("submitblock", json!([raw_hex])).await
     }
 
-    /// True once the transaction is in a block.
-    pub async fn tx_confirmed(&self, txid: &str) -> bool {
-        self.call::<Value>("getrawtransaction", json!([txid])).await.is_ok()
+    /// `Ok(true)` once the transaction is in a block, `Ok(false)` if the node
+    /// says it is unknown, `Err` if the node could not be asked.
+    pub async fn tx_confirmed(&self, txid: &str) -> Result<bool> {
+        match self.call::<Value>("getrawtransaction", json!([txid])).await {
+            Ok(_) => Ok(true),
+            Err(e) if is_rejection(&e) && e.to_string().contains("not found") => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }

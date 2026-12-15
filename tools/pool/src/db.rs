@@ -252,9 +252,29 @@ impl Db {
         Ok(id)
     }
 
+    /// The node will never accept this payout: give its amounts back to the
+    /// balances and close it. A confirmed payout is never touched.
+    pub fn fail_payout(&mut self, id: i64) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE payouts SET status = 'failed' WHERE id = ?1 AND status IN ('pending', 'sent')",
+            params![id],
+        )?;
+        if changed == 1 {
+            tx.execute(
+                "INSERT INTO balances (address, amount)
+                 SELECT address, amount FROM payout_items WHERE payout_id = ?1
+                 ON CONFLICT(address) DO UPDATE SET amount = amount + excluded.amount",
+                params![id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed == 1)
+    }
+
     pub fn payouts_not_confirmed(&self) -> Result<Vec<PayoutRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, txid, raw_hex, status FROM payouts WHERE status != 'confirmed' ORDER BY id",
+            "SELECT id, txid, raw_hex, status FROM payouts WHERE status IN ('pending', 'sent') ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(PayoutRow { id: r.get(0)?, txid: r.get(1)?, raw_hex: r.get(2)?, status: r.get(3)? })
@@ -332,6 +352,32 @@ mod tests {
         db.mature_block("h1").unwrap();
         assert_eq!(db.balance("aa").unwrap(), 0);
         assert_eq!(db.stats().unwrap().blocks_orphaned, 1);
+    }
+
+    #[test]
+    fn failed_payout_gives_the_money_back_exactly_once() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.insert_block("h1", 5, 1_000, &credits()).unwrap();
+        db.mature_block("h1").unwrap();
+        let id = db.create_payout("tx1", "00", &[("aa".into(), 700), ("bb".into(), 300)], 0).unwrap();
+        assert_eq!(db.balance("aa").unwrap(), 0);
+        assert!(db.fail_payout(id).unwrap());
+        assert_eq!(db.balance("aa").unwrap(), 700);
+        assert_eq!(db.balance("bb").unwrap(), 300);
+        assert!(!db.fail_payout(id).unwrap(), "second refund must be a no-op");
+        assert_eq!(db.balance("aa").unwrap(), 700);
+        assert!(db.payouts_not_confirmed().unwrap().is_empty());
+    }
+
+    #[test]
+    fn confirmed_payout_cannot_be_refunded() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.insert_block("h1", 5, 1_000, &credits()).unwrap();
+        db.mature_block("h1").unwrap();
+        let id = db.create_payout("tx1", "00", &[("aa".into(), 700)], 0).unwrap();
+        db.set_payout_status(id, "confirmed").unwrap();
+        assert!(!db.fail_payout(id).unwrap());
+        assert_eq!(db.balance("aa").unwrap(), 0);
     }
 
     #[test]

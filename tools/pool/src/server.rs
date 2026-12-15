@@ -72,6 +72,8 @@ pub struct Shared {
     pub shares_ok: AtomicU64,
     pub shares_bad: AtomicU64,
     pub blocks_found: AtomicU64,
+    /// Consecutive refusals by the node, per payout id.
+    pub send_refusals: Mutex<HashMap<i64, u32>>,
 }
 
 impl Shared {
@@ -98,6 +100,7 @@ impl Shared {
             shares_ok: AtomicU64::new(0),
             shares_bad: AtomicU64::new(0),
             blocks_found: AtomicU64::new(0),
+            send_refusals: Mutex::new(HashMap::new()),
         })
     }
 
