@@ -1,6 +1,6 @@
 # ADEL — Usage Guide
 
-> Post-Quantum Sound Money | PoW→PoS | Dilithium3 + BLAKE3 + RandomX
+> Post-Quantum Sound Money | PoW→PoS | ML-DSA-65 + BLAKE3 + RandomX
 
 ---
 
@@ -128,7 +128,7 @@ cargo build --release
 
 ## 4. Wallet
 
-The wallet uses **Dilithium3** (FIPS 204 ML-DSA-65) for post-quantum signatures. The `wallet.dat` file is encrypted with Argon2id.
+The wallet uses **ML-DSA-65** (FIPS 204) for post-quantum signatures. The `wallet.dat` file is encrypted with Argon2id.
 
 > **Warning:** you need BOTH the 24-word seed AND your password to open the wallet. Losing either means permanent loss of funds.
 
@@ -428,7 +428,7 @@ curl -s -X POST http://127.0.0.1:8332 \
     "params": ["TX_HEX", ["PUBKEY_HEX"]]
   }'
 # params[0]: bincode-serialized transaction in hex
-# params[1]: array of Dilithium3 public keys in hex (for signature verification)
+# params[1]: array of ML-DSA-65 public keys in hex (for signature verification)
 ```
 
 ---
@@ -520,7 +520,7 @@ curl -s -X POST http://127.0.0.1:8332 \
 | Min validators for PoS | 100 |
 | P2P port (mainnet) | 30333 |
 | RPC port (mainnet) | 8332 |
-| Signature algorithm | Dilithium3 ML-DSA-65 (FIPS 204) |
+| Signature algorithm | ML-DSA-65 (FIPS 204) |
 | Hash function | BLAKE3 (256 bits) |
 | PoW algorithm | RandomX (CPU-optimized) |
 | Address format | Bech32m, prefix `adel1` |

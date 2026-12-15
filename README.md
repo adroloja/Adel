@@ -1,6 +1,6 @@
 # ADEL
 
-> Post-Quantum Sound Money — PoW → PoS | Dilithium3 · BLAKE3 · RandomX
+> Post-Quantum Sound Money — PoW → PoS | ML-DSA-65 · BLAKE3 · RandomX
 
 ADEL is a Layer-1 cryptocurrency built from the ground up with post-quantum cryptography. Every signature uses **ML-DSA-65** (FIPS 204, formerly CRYSTALS-Dilithium3), making it secure against both classical and quantum computers from day one.
 
@@ -14,7 +14,7 @@ ADEL is a Layer-1 cryptocurrency built from the ground up with post-quantum cryp
 | **Block reward** | 4.3125 ADEL → halves every 2,102,400 blocks (~2 years); emission ends after ~8 years |
 | **Block time** | 30 seconds |
 | **Finality** | BFT checkpoint every 5 blocks (~2.5 min) |
-| **Signatures** | CRYSTALS-Dilithium3 (FIPS 204, NIST Level 3) |
+| **Signatures** | ML-DSA-65 (FIPS 204, NIST Level 3) |
 | **Hashing** | BLAKE3 (blocks, addresses, Merkle tree) |
 | **PoW algorithm** | RandomX (CPU-friendly, ASIC-resistant) |
 | **Fees** | 1 satoshi minimum · 30% burned permanently |

@@ -71,7 +71,7 @@ All cryptography is **post-quantum from genesis**. No legacy elliptic curve supp
 
 | Function | Algorithm | Standard | NIST Level |
 |---|---|---|---|
-| Digital signatures | CRYSTALS-Dilithium3 | FIPS 204 (ML-DSA-65) | Level 3 |
+| Digital signatures | ML-DSA-65 | FIPS 204 (ML-DSA-65) | Level 3 |
 | Hashing | BLAKE3 | — | 256 bits |
 | Key derivation | BLAKE3 KDF mode | — | 256 bits |
 | Merkle tree | BLAKE3 | — | 256 bits |
@@ -79,13 +79,13 @@ All cryptography is **post-quantum from genesis**. No legacy elliptic curve supp
 ### 3.1 Key and Signature Sizes
 
 ```
-Dilithium3 public key  : 1,952 bytes
-Dilithium3 secret key  : 4,000 bytes
-Dilithium3 signature   : 3,309 bytes
+ML-DSA-65 public key  : 1,952 bytes
+ML-DSA-65 secret key  : 4,032 bytes
+ML-DSA-65 signature   : 3,309 bytes
 BLAKE3 digest          : 32 bytes
 ```
 
-> Dilithium3 signatures are ~46× larger than Ed25519 (64 bytes). This is the main
+> ML-DSA-65 signatures are ~46× larger than Ed25519 (64 bytes). This is the main
 > trade-off for quantum resistance. At 2 MiB blocks and ~5.5 KB per transaction,
 > practical throughput is ~12 TPS at current block size.
 
@@ -96,7 +96,7 @@ BLAKE3 digest          : 32 bytes
 ### 4.1 Derivation
 
 ```
-1. Generate Dilithium3 keypair: (sk, pk)        // pk = 1,952 bytes
+1. Generate ML-DSA-65 keypair: (sk, pk)        // pk = 1,952 bytes
 2. hash = BLAKE3(pk)                             // 32 bytes
 3. addr_raw = hash[0..20]                        // 20 bytes (160 bits)
 4. version = 0x00 (mainnet) | 0x6F (testnet)    // 1 byte
@@ -143,7 +143,7 @@ pub struct Address {
 │ lock_time        │  4 bytes │ u32 LE                           │
 │ fee              │  8 bytes │ u64 LE — explicit fee satoshis   │
 │ sig_count        │  2 bytes │ u16 LE                           │
-│ signatures[]     │ variable │ Dilithium3 signatures            │
+│ signatures[]     │ variable │ ML-DSA-65 signatures            │
 └──────────────────┴──────────┴──────────────────────────────────┘
 ```
 
@@ -168,8 +168,8 @@ pub struct Address {
 ### 5.4 Signature (3,311 bytes per signature)
 
 ```
-│ sig_type         │  2 bytes │ u16 LE — 0x0001=Dilithium3       │
-│ signature        │ 3,309 B  │ Dilithium3 over tx_hash          │
+│ sig_type         │  2 bytes │ u16 LE — 0x0001=ML-DSA-65       │
+│ signature        │ 3,309 B  │ ML-DSA-65 over tx_hash          │
 ```
 
 ### 5.5 Transaction ID
@@ -410,7 +410,7 @@ adel/
 │   │
 │   ├── adel-crypto/                # Post-quantum cryptography
 │   │   └── src/
-│   │       ├── dilithium.rs       # Keygen, sign, verify (Dilithium3)
+│   │       ├── dilithium.rs       # Keygen, sign, verify (ML-DSA-65)
 │   │       └── kdf.rs             # Key derivation
 │   │
 │   ├── adel-consensus/             # Consensus logic
@@ -436,7 +436,7 @@ adel/
 │   ├── adel-storage/               # RocksDB persistence
 │   ├── adel-mempool/               # Transaction pool
 │   ├── adel-rpc/                   # JSON-RPC 2.0 server
-│   ├── adel-wallet/                # Wallet (Dilithium3 keys + tx builder)
+│   ├── adel-wallet/                # Wallet (ML-DSA-65 keys + tx builder)
 │   │
 │   └── adel-node/                  # Main binary (adel)
 │       └── src/
@@ -461,7 +461,7 @@ adel/
 | Component | Technology |
 |---|---|
 | Language | Rust (edition 2021, MSRV 1.82+) |
-| Signatures | `pqcrypto-dilithium` — Dilithium3 |
+| Signatures | `fips204` — ML-DSA-65 |
 | Hashing | `blake3` |
 | PoW | RandomX light mode (`randomx-rs`, built by default; needs cmake + C++ compiler) |
 | Storage | `rocksdb` |
@@ -478,11 +478,11 @@ adel/
 ## 15. Security
 
 ### Quantum Resistance
-- **Dilithium3** provides NIST Level 3 security (~192-bit classical equivalent) against quantum computers.
+- **ML-DSA-65** provides NIST Level 3 security (~192-bit classical equivalent) against quantum computers.
 - **BLAKE3** is not weakened by Grover's algorithm beyond the standard 256→128-bit reduction, which remains secure.
 
 ### Known Trade-offs
-- **Signature size:** Dilithium3 signatures (3,309 bytes) are ~46× larger than Ed25519 (64 bytes). This reduces practical TPS and increases storage requirements.
+- **Signature size:** ML-DSA-65 signatures (3,309 bytes) are ~46× larger than Ed25519 (64 bytes). This reduces practical TPS and increases storage requirements.
 - **Storage growth:** Full nodes require significant disk space due to large PQ signatures. Pruning post-BFT-checkpoint signatures is planned for a future version.
 
 ### Fee Burn Security

@@ -46,7 +46,7 @@ And where, at last, financial freedom ceases to be a promise… and becomes a re
 
 ## Abstract
 
-ADEL is a Layer-1 cryptocurrency designed to be a long-term store of value in a world increasingly threatened by quantum computing advances. Unlike existing cryptocurrencies that rely on elliptic curve cryptography (ECDSA, Ed25519) — algorithms that will become breakable once large-scale quantum computers exist — ADEL uses **CRYSTALS-Dilithium3** (FIPS 204, ML-DSA-65) for every signature from the very first block. No migration, no upgrade path needed: ADEL is quantum-resistant at genesis.
+ADEL is a Layer-1 cryptocurrency designed to be a long-term store of value in a world increasingly threatened by quantum computing advances. Unlike existing cryptocurrencies that rely on elliptic curve cryptography (ECDSA, Ed25519) — algorithms that will become breakable once large-scale quantum computers exist — ADEL uses **ML-DSA-65** (FIPS 204, ML-DSA-65) for every signature from the very first block. No migration, no upgrade path needed: ADEL is quantum-resistant at genesis.
 
 Beyond cryptographic security, ADEL introduces a dual-phase economic model: a **Proof-of-Work** mining phase that distributes coins fairly over time, followed by an automatic, deterministic transition to **Proof-of-Stake** once all coins have been mined. This design preserves the fairness and decentralization properties of Bitcoin's emission model while providing long-term network security through validator staking without ongoing inflation.
 
@@ -96,7 +96,7 @@ Shor's algorithm, running on a sufficiently large quantum computer, can solve EC
 | ECDSA (Bitcoin) | 128-bit | **0-bit** (broken by Shor's) |
 | Ed25519 (Solana, etc.) | 128-bit | **0-bit** (broken by Shor's) |
 | RSA-2048 | 112-bit | **0-bit** (broken by Shor's) |
-| **Dilithium3 (ADEL)** | 128-bit | **~128-bit** (NIST Level 3) |
+| **ML-DSA-65 (ADEL)** | 128-bit | **~128-bit** (NIST Level 3) |
 | **BLAKE3 (ADEL)** | 256-bit | **~128-bit** (Grover's reduction) |
 
 ### 2.2 Timeline
@@ -107,7 +107,7 @@ For a monetary system designed to store value across generations, this timeline 
 
 ### 2.3 ADEL's Approach
 
-ADEL adopts the NIST-standardized **ML-DSA-65 (Dilithium3)** for all digital signatures. This algorithm:
+ADEL adopts the NIST-standardized **ML-DSA-65 (FIPS 204)** for all digital signatures. This algorithm:
 - Is based on the hardness of lattice problems (Module Learning With Errors — MLWE)
 - Provides NIST Security Level 3 (~128-bit post-quantum security)
 - Was standardized in FIPS 204 (August 2024)
@@ -139,7 +139,7 @@ ADEL operates in two distinct phases separated by a single deterministic event: 
 ```
 
 Both phases share the same:
-- Post-quantum signature scheme (Dilithium3)
+- Post-quantum signature scheme (ML-DSA-65)
 - BLAKE3 hashing (blocks, addresses, Merkle trees)
 - UTXO transaction model
 - BFT finality layer (active throughout)
@@ -149,11 +149,11 @@ Both phases share the same:
 
 ## 4. Post-Quantum Cryptography
 
-### 4.1 Digital Signatures — CRYSTALS-Dilithium3
+### 4.1 Digital Signatures — ML-DSA-65
 
-All transaction signing in ADEL uses **CRYSTALS-Dilithium3**, standardized by NIST as **FIPS 204 (ML-DSA-65)** in August 2024.
+All transaction signing in ADEL uses **ML-DSA-65**, standardized by NIST as **FIPS 204 (ML-DSA-65)** in August 2024.
 
-**Security foundation:** Dilithium3 is based on the hardness of the **Module Learning With Errors (MLWE)** problem. No polynomial-time algorithm exists for MLWE on either classical or quantum computers.
+**Security foundation:** ML-DSA-65 is based on the hardness of the **Module Learning With Errors (MLWE)** problem. No polynomial-time algorithm exists for MLWE on either classical or quantum computers.
 
 **Parameters:**
 ```
@@ -163,7 +163,7 @@ Signature size   : 3,309 bytes
 Security level   : NIST Level 3 (~128-bit post-quantum)
 ```
 
-The trade-off compared to ECDSA is signature size: Dilithium3 signatures are ~46× larger than Ed25519 (64 bytes). ADEL accounts for this with a 2 MiB block size, providing practical throughput of ~12 transactions per second.
+The trade-off compared to ECDSA is signature size: ML-DSA-65 signatures are ~46× larger than Ed25519 (64 bytes). ADEL accounts for this with a 2 MiB block size, providing practical throughput of ~12 transactions per second.
 
 ### 4.2 Hashing — BLAKE3
 
@@ -182,7 +182,7 @@ BLAKE3 offers:
 ### 4.3 Address Derivation
 
 ```
-1. Generate Dilithium3 keypair (sk, pk)
+1. Generate ML-DSA-65 keypair (sk, pk)
 2. addr_hash = BLAKE3(pk)[0..20]         — 20 bytes
 3. payload   = version_byte || addr_hash — 21 bytes
 4. checksum  = BLAKE3(BLAKE3(payload))[0..4]
@@ -219,7 +219,7 @@ This design keeps mining accessible to individuals with commodity hardware — l
 Target block time    : 30 seconds
 Max block size       : 2 MiB
 Max transactions     : 150,000 (theoretical)
-Practical TPS        : ~12 (limited by Dilithium3 signature size)
+Practical TPS        : ~12 (limited by ML-DSA-65 signature size)
 Coinbase maturity    : 20 confirmations
 ```
 
@@ -380,7 +380,7 @@ BFT checkpoint interval : every 5 blocks
 Time to finality        : ~2.5 minutes (5 × 30s)
 BFT quorum              : ⌈2/3 × N⌉ votes required
 Phase timeout           : 5,000 ms per phase
-Vote signature          : Dilithium3 (post-quantum)
+Vote signature          : ML-DSA-65 (post-quantum)
 ```
 
 ### 8.4 Safety Guarantee
@@ -489,7 +489,7 @@ Advantages over the account model:
 
 ```
 1. User constructs transaction (inputs + outputs + fee)
-2. Signs with Dilithium3 private key
+2. Signs with ML-DSA-65 private key
 3. Broadcasts to network via P2P
 4. Mempool validates: signatures + UTXO availability + fee ≥ 1 sat
 5. Miner includes in next block
@@ -533,7 +533,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 
 ### 12.4 Quantum Attacks
 
-**On transaction signing:** Dilithium3 is secure against quantum computers. An attacker with a quantum computer cannot derive private keys from public keys or forge signatures.
+**On transaction signing:** ML-DSA-65 is secure against quantum computers. An attacker with a quantum computer cannot derive private keys from public keys or forge signatures.
 
 **On hashing:** BLAKE3 with 256-bit output provides ~128 bits of security against Grover's algorithm. Finding a block hash collision or reversing an address hash would require ~2^128 quantum operations — computationally infeasible for the foreseeable future.
 
@@ -551,7 +551,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 
 | Property | Bitcoin | Ethereum | Solana | **ADEL** |
 |---|---|---|---|---|
-| Quantum-resistant signatures | No (ECDSA) | No (ECDSA) | No (Ed25519) | **Yes (Dilithium3)** |
+| Quantum-resistant signatures | No (ECDSA) | No (ECDSA) | No (Ed25519) | **Yes (ML-DSA-65)** |
 | Post-quantum from genesis | No | No | No | **Yes** |
 | Hard supply cap | 21M BTC | No (issuance ongoing) | No | **17M ADEL** |
 | PoW algorithm | SHA-256 (ASIC) | Ethash (was GPU) | — | **RandomX (CPU)** |
@@ -569,7 +569,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 ### Phase 1 — Network Launch (Current)
 
 - [x] Core protocol implementation (blocks, transactions, UTXO)
-- [x] Dilithium3 signature scheme integrated
+- [x] ML-DSA-65 signature scheme integrated
 - [x] RandomX Proof-of-Work mining
 - [x] BFT finality layer (every 5 blocks)
 - [x] P2P network (libp2p, Kademlia, GossipSub)
@@ -597,7 +597,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 - [ ] Hardware wallet support (Ledger, Trezor)
 - [ ] Formal security audit by independent cryptographers
 - [ ] ML-KEM-768 post-quantum transport encryption
-- [ ] Signature aggregation research (reduce Dilithium3 block overhead)
+- [ ] Signature aggregation research (reduce ML-DSA-65 block overhead)
 
 ### Phase 4 — PoS Transition
 
@@ -614,7 +614,7 @@ ADEL represents a deliberate architectural choice: build a cryptocurrency that w
 
 The combination of:
 - **RandomX** for fair, CPU-accessible mining
-- **Dilithium3** for quantum-resistant signatures
+- **ML-DSA-65** for quantum-resistant signatures
 - **Automatic PoW→PoS transition** for long-term security without inflation
 - **BFT finality** for fast, irreversible settlement
 - **30% fee burn** for deflationary pressure in Phase 2
@@ -658,8 +658,8 @@ TRANSITION_WINDOW         : 100 blocks
 COINBASE_MATURITY         : 20 blocks
 MIN_TX_FEE                : 1 satoshi
 FEE_BURN_PERCENT          : 30%
-DILITHIUM3_SIG_SIZE       : 3,309 bytes
-DILITHIUM3_PK_SIZE        : 1,952 bytes
+MLDSA65_SIG_SIZE       : 3,309 bytes
+MLDSA65_PK_SIZE        : 1,952 bytes
 HASH_SIZE                 : 32 bytes
 CHAIN_ID_MAINNET          : 0x4144454C
 DEFAULT_P2P_PORT          : 30333
@@ -667,9 +667,9 @@ DEFAULT_RPC_PORT          : 8332
 ADDR_HRP_MAINNET          : "adel"
 ```
 
-### B. Dilithium3 Security Argument
+### B. ML-DSA-65 Security Argument
 
-Dilithium3 security reduces to the **Module Learning With Errors (MLWE)** problem with parameters `(k, l, η, β, γ1, γ2) = (6, 5, 2, 196, 2^19, (q-1)/32)` over the ring `Z_q[X]/(X^256 + 1)` with `q = 8,380,417`.
+ML-DSA-65 security reduces to the **Module Learning With Errors (MLWE)** problem with parameters `(k, l, η, β, γ1, γ2) = (6, 5, 2, 196, 2^19, (q-1)/32)` over the ring `Z_q[X]/(X^256 + 1)` with `q = 8,380,417`.
 
 The best known classical attack against these parameters requires approximately `2^128` operations. The best known quantum attack (using Grover's algorithm for lattice sieving speedup) requires approximately `2^128` quantum operations — providing NIST Security Level 3.
 
