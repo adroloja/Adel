@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adel-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bech32",
  "bincode",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "adel-crypto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "blake3",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "adel-wallet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "adel-wallet-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",

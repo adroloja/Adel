@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adel-bench"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",
@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "adel-consensus"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "adel-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bech32",
  "bincode",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "adel-crypto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "blake3",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "adel-explorer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-rpc",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "adel-faucet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "adel-genesis-gen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "adel-mempool"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-consensus",
  "adel-core",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "adel-network"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "adel-node"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-consensus",
  "adel-core",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "adel-pool"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-consensus",
  "adel-core",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "adel-rpc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-consensus",
  "adel-core",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "adel-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-consensus",
  "adel-core",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "adel-wallet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "adel-core",
  "adel-crypto",

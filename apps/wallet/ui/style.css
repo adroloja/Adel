@@ -3,7 +3,7 @@
   --text: #f1eefb; --muted: #8f87a6; --accent: #9b82f5; --accent2: #22e5f5; --gold: #f0a500;
   --good: #3ddc97; --bad: #ff6b81; --radius: 18px;
   --grad: linear-gradient(135deg, #7c5cf0 0%, #9b82f5 45%, #22e5f5 140%);
-  --font: "Segoe UI Variable Display", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font: "Segoe UI Variable Display", "Inter", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans", sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
@@ -136,3 +136,12 @@ textarea { resize: none; height: 120px; font-family: var(--mono); line-height: 1
 
 .panel.wide .words { grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .panel.wide .word { padding: 8px 10px; font-size: 13px; }
+
+.langsel { appearance: none; background: rgba(255,255,255,.05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%238f87a6' stroke-width='2'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color: var(--text); border: 1px solid var(--line); border-radius: 11px; padding: 9px 34px 9px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; width: auto; }
+.langsel:hover { background-color: rgba(255,255,255,.09); }
+.langsel.wide { width: 100%; max-width: 280px; padding: 12px 36px 12px 16px; font-size: 14px; }
+.langsel option { background: #14111e; color: var(--text); }
+.grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.card, .view, .tx .grow { min-width: 0; }
+.main { overflow-x: hidden; }

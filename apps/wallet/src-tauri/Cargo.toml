@@ -1,6 +1,6 @@
 [package]
 name        = "adel-wallet-app"
-version     = "0.2.0"
+version     = "0.3.0"
 edition     = "2021"
 description = "ADEL Wallet: desktop light wallet (post-quantum, ML-DSA-65)"
 license     = "MIT"

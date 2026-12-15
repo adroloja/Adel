@@ -35,7 +35,7 @@ function toast(msg) {
   el.textContent = msg; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
-const errMsg = (e) => (typeof e === 'string' ? e : (e && e.message) || String(e));
+const errMsg = (e) => tr(typeof e === 'string' ? e : (e && e.message) || String(e));
 function busy(btn, on, label) {
   btn.disabled = on;
   btn.replaceChildren(...(on ? [h('span', { class: 'spin' }), label] : [label]));
@@ -43,9 +43,13 @@ function busy(btn, on, label) {
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast(t('copied')); } catch { toast(text); }
 }
-function langSwitch() {
-  return h('button', { class: 'btn ghost small lang', onclick: () => { lang = lang === 'es' ? 'en' : 'es'; localStorage.setItem('lang', lang); route(); } }, lang === 'es' ? 'EN' : 'ES');
+function langPicker(extraClass) {
+  const sel = h('select', { class: 'langsel ' + (extraClass || ''), 'aria-label': t('language') },
+    Object.entries(LANGS).map(([code, name]) => h('option', { value: code, selected: code === lang }, name)));
+  sel.addEventListener('change', () => { lang = sel.value; localStorage.setItem('lang', lang); document.documentElement.lang = lang; route(); });
+  return sel;
 }
+const langSwitch = () => h('div', { class: 'lang' }, langPicker());
 function modal(content) {
   const root = document.getElementById('modal-root');
   const close = () => root.replaceChildren();
@@ -310,7 +314,9 @@ function viewSettings(main) {
     h('div', { class: 'card stack' }, h('h2', null, t('security')),
       h('div', { class: 'row between' }, h('div', null, h('b', null, t('showWords')), h('p', { class: 'hint', style: 'margin:4px 0 0' }, t('showWordsSub'))), h('button', { class: 'btn ghost small', onclick: showWords }, t('showWords')))),
     h('div', { class: 'card stack' }, h('h2', null, t('danger')), h('p', { class: 'hint' }, t('dangerSub')), h('div', null, h('button', { class: 'btn danger small', onclick: remove }, t('remove')))),
+    h('div', { class: 'card stack' }, h('h2', null, t('language')), h('div', null, langPicker('wide'))),
     h('div', { class: 'card' }, h('h2', null, t('about')), h('p', { class: 'hint' }, `ADEL Wallet v${state.version} · ML-DSA-65 (FIPS 204) · ${t('testnet')}`)))));
 }
 
+document.documentElement.lang = lang;
 route();
