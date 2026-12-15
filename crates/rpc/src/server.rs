@@ -157,11 +157,13 @@ async fn status_handler(State(state): State<AppState>) -> Response {
 
 // ── Public wallet endpoint ────────────────────────────────────────────────────
 
-/// Methods a light wallet needs. Everything else (mining, mempool contents,
-/// block submission, validators) stays behind the token.
+/// Methods for light wallets and the block explorer: public chain data plus
+/// sending a signed transaction. Everything that controls the node (work
+/// templates, block submission, validators) stays behind the token.
 const WALLET_METHODS: &[&str] = &[
-    "getchaininfo", "getblockcount", "getmempoolinfo", "getrawtransaction",
-    "getaddressbalance", "getaddressutxos", "getaddresstxs", "sendrawtransaction",
+    "getchaininfo", "getblockcount", "getblock", "getblockhash", "getmempoolinfo", "getmempool",
+    "getmininginfo", "getrawtransaction", "getaddressbalance", "getaddressutxos", "getaddresstxs",
+    "sendrawtransaction",
 ];
 
 /// Client address for rate limiting. Forwarding headers are believed only when
@@ -946,7 +948,7 @@ mod wallet_endpoint_tests {
 
     #[test]
     fn wallet_endpoint_never_exposes_node_control_methods() {
-        for m in ["submitblock", "getworktemplate", "getmempool", "getmininginfo", "getvalidators", "stop"] {
+        for m in ["submitblock", "getworktemplate", "getvalidators", "getvalidatorinfo", "stop"] {
             assert!(!WALLET_METHODS.contains(&m), "{m} must stay behind the token");
         }
         assert!(WALLET_METHODS.contains(&"sendrawtransaction"));
