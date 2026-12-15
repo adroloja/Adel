@@ -54,6 +54,15 @@ struct Cli {
     /// Minimum hours between drips to the same IP
     #[arg(long, default_value_t = 1)]
     rate_limit_hours: i64,
+
+    /// Maximum total ADEL the faucet hands out per rolling 24h (all IPs together)
+    #[arg(long, default_value_t = 1000)]
+    daily_cap: u64,
+
+    /// Origin allowed to call the faucet from a browser (repeatable).
+    /// Without it, cross-origin browser requests are denied.
+    #[arg(long = "cors-origin")]
+    cors_origins: Vec<String>,
 }
 
 // ── Keypair file format ───────────────────────────────────────────────────────
@@ -75,6 +84,9 @@ struct FaucetState {
     drip_sats: u64,
     rate_limiter: DashMap<IpAddr, DateTime<Utc>>,
     rate_limit_hours: i64,
+    /// Global cap: max sats per rolling 24h window, and (window start, sats used).
+    daily_cap_sats: u64,
+    daily_usage: std::sync::Mutex<(DateTime<Utc>, u64)>,
 }
 
 // ── RPC helper ────────────────────────────────────────────────────────────────
@@ -200,6 +212,28 @@ async fn handle_faucet(
         dashmap::mapref::entry::Entry::Vacant(slot) => {
             slot.insert(now);
         }
+    }
+
+    // Global daily cap, reserved atomically like the per-IP slot.
+    {
+        let mut usage = state.daily_usage.lock().unwrap();
+        if now - usage.0 >= Duration::hours(24) {
+            *usage = (now, 0);
+        }
+        if usage.1.saturating_add(state.drip_sats) > state.daily_cap_sats {
+            let remaining_secs = (Duration::hours(24) - (now - usage.0)).num_seconds();
+            drop(usage);
+            // Give the IP slot back: this request was not served.
+            state.rate_limiter.remove(&ip);
+            warn!("Global daily cap reached; resets in {remaining_secs}s");
+            return (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                AxumJson(serde_json::json!({
+                    "error": format!("daily faucet cap reached; try again in {remaining_secs}s")
+                })),
+            );
+        }
+        usage.1 += state.drip_sats;
     }
 
     // Fetch faucet UTXOs
@@ -383,9 +417,20 @@ async fn main() -> anyhow::Result<()> {
         drip_sats,
         rate_limiter: DashMap::new(),
         rate_limit_hours: cli.rate_limit_hours,
+        daily_cap_sats: cli.daily_cap.saturating_mul(100_000_000),
+        daily_usage: std::sync::Mutex::new((Utc::now(), 0)),
     });
 
-    let cors = CorsLayer::permissive();
+    let origins: Vec<axum::http::HeaderValue> = cli
+        .cors_origins
+        .iter()
+        .map(|o| o.parse())
+        .collect::<Result<_, _>>()
+        .map_err(|e| anyhow::anyhow!("invalid --cors-origin: {e}"))?;
+    let cors = CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
+        .allow_headers([axum::http::header::CONTENT_TYPE]);
 
     let app = Router::new()
         .route("/", get(handle_root))
@@ -400,6 +445,7 @@ async fn main() -> anyhow::Result<()> {
     info!("  RPC URL:       {}", cli.rpc_url);
     info!("  Drip amount:   {} ADEL ({drip_sats} sats)", cli.drip_amount);
     info!("  Rate limit:    {}h per IP", cli.rate_limit_hours);
+    info!("  Daily cap:     {} ADEL total", cli.daily_cap);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     axum::serve(listener, app).await?;
