@@ -105,7 +105,9 @@ fn main() -> Result<()> {
                     Some("job") => match parse_job(&msg["params"]) {
                         Ok(w) => {
                             println!("job {} (share target {:#x})", w.job_id, w.target >> 200);
-                            *state.work.lock().unwrap() = Some(w);
+                            // Publish work and generation together, under the lock.
+                            let mut slot = state.work.lock().unwrap();
+                            *slot = Some(w);
                             state.generation.fetch_add(1, Ordering::SeqCst);
                         }
                         Err(e) => eprintln!("bad job: {e}"),
@@ -169,9 +171,14 @@ fn worker(thread: u64, threads: u64, state: Arc<State>, hashes: Arc<AtomicU64>) 
     let mut vm: Option<(Hash256, RandomXContext)> = None;
     let mut counter = thread;
     while !state.stop.load(Ordering::SeqCst) {
-        let g = state.generation.load(Ordering::SeqCst);
-        if g != generation || work.is_none() {
-            work = state.work.lock().unwrap().clone();
+        if state.generation.load(Ordering::SeqCst) != generation || work.is_none() {
+            // Read work and generation under the same lock: otherwise a job
+            // published in between is loaded twice and its nonces are repeated.
+            let (w, g) = {
+                let slot = state.work.lock().unwrap();
+                (slot.clone(), state.generation.load(Ordering::SeqCst))
+            };
+            work = w;
             generation = g;
             counter = thread;
             let Some(w) = &work else {

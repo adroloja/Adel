@@ -79,6 +79,12 @@ pub async fn payout_round(shared: &Arc<Shared>, keypair: &KeyPair) -> Result<()>
                     info!(txid = %row.txid, "payout broadcast");
                 }
             }
+            // The node already has it: that is the expected state while it waits for a block.
+            Err(e) if e.to_string().contains("already in the mempool") => {
+                if row.status == "pending" {
+                    shared.db.lock().unwrap().set_payout_status(row.id, "sent")?;
+                }
+            }
             Err(e) => warn!(txid = %row.txid, "payout rebroadcast: {e}"),
         }
     }
