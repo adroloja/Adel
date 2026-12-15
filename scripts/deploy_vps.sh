@@ -116,6 +116,8 @@ enabled     = true
 listen_addr = \"0.0.0.0:8332\"
 auth_token  = \"\$ADEL_RPC_TOKEN\"
 TOML
+    # The container runs as another uid; the 700 directory is what keeps this private.
+    chmod 644 node.toml
     echo '    created node.toml'
   fi
   . ./.env
