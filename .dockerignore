@@ -8,3 +8,7 @@ testnet-data
 node_modules
 web
 AUDITORIA_SEGURIDAD.md
+apps
+target-*
+scratchpad
+**/target
