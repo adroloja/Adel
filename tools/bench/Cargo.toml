@@ -24,3 +24,7 @@ hex         = { workspace = true }
 bincode     = { workspace = true }
 csv         = "1"
 chrono      = { workspace = true }
+
+[[bin]]
+name = "adel-fanout"
+path = "src/bin/fanout.rs"

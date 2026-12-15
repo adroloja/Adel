@@ -1,0 +1,10 @@
+target
+data
+testnet-data
+.git
+.claude
+*.db
+*.log
+node_modules
+web
+AUDITORIA_SEGURIDAD.md

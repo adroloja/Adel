@@ -1,0 +1,73 @@
+# ADEL testnet on the VPS. Only the P2P port is public; RPC, pool and faucet listen on
+# 127.0.0.1 of the host (reach them with an SSH tunnel). Memory/CPU are capped so a
+# misbehaving node cannot starve the other services on this machine.
+name: adel
+
+services:
+  node:
+    image: adel:${ADEL_TAG:-latest}
+    container_name: adel-node
+    restart: unless-stopped
+    command: ["adel", "--config", "/config/node.toml", "start", "--testnet", "--db-path", "/data/chaindb"]
+    ports:
+      - "30333:30333"            # P2P, public
+      - "127.0.0.1:8332:8332"    # JSON-RPC, host-local
+    volumes:
+      - adel-data:/data
+      - ./node.toml:/config/node.toml:ro
+    mem_limit: 1200m
+    cpus: 1.0
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -H \"Authorization: Bearer $$ADEL_RPC_TOKEN\" -H 'content-type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getblockcount\",\"params\":[]}' http://127.0.0.1:8332/ | grep -q result"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    environment:
+      ADEL_RPC_TOKEN: ${ADEL_RPC_TOKEN}
+
+  pool:
+    image: adel:${ADEL_TAG:-latest}
+    container_name: adel-pool
+    profiles: ["pool"]
+    restart: unless-stopped
+    depends_on:
+      node:
+        condition: service_healthy
+    command: >
+      adel-pool --rpc-url http://node:8332 --listen 0.0.0.0:3333
+      --keypair-file /data/pool/pool_keypair.json --db-path /data/pool/pool.db
+    ports:
+      - "127.0.0.1:3333:3333"
+    volumes:
+      - adel-pool-data:/data/pool
+    mem_limit: 600m
+    cpus: 1.0
+    environment:
+      ADEL_RPC_TOKEN: ${ADEL_RPC_TOKEN}
+
+  faucet:
+    image: adel:${ADEL_TAG:-latest}
+    container_name: adel-faucet
+    profiles: ["faucet"]
+    restart: unless-stopped
+    depends_on:
+      node:
+        condition: service_healthy
+    command: >
+      adel-faucet --rpc-url http://node:8332 --bind 0.0.0.0 --port 3030
+      --keypair-file /data/faucet/faucet_keypair.json --daily-cap 1000
+    ports:
+      - "127.0.0.1:3030:3030"
+    volumes:
+      - adel-faucet-data:/data/faucet
+    mem_limit: 200m
+    cpus: 0.5
+    environment:
+      ADEL_RPC_TOKEN: ${ADEL_RPC_TOKEN}
+
+volumes:
+  adel-data:
+  adel-pool-data:
+  adel-faucet-data:
