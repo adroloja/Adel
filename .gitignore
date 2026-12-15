@@ -19,3 +19,7 @@ AUDITORIA_SEGURIDAD.md
 
 # Local assistant settings: never commit
 .claude/
+
+# Wallet app build output
+apps/wallet/src-tauri/target/
+apps/wallet/src-tauri/gen/

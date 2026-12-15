@@ -150,6 +150,18 @@ impl KeyPair {
         }
     }
 
+    /// Deterministic keypair from a 32-byte seed (FIPS 204 `KeyGen_internal`).
+    ///
+    /// The same seed always gives the same keys, so a wallet can be restored
+    /// from its recovery words alone.
+    pub fn from_seed(seed: &[u8; 32]) -> KeyPair {
+        let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(seed);
+        KeyPair {
+            public_key: pk.into_bytes().to_vec(),
+            secret_key: sk.into_bytes().to_vec(),
+        }
+    }
+
     /// Reconstruct a keypair from pre-existing byte slices.
     pub fn from_bytes(pk: &[u8], sk: &[u8]) -> Result<Self, DilithiumError> {
         if pk.len() != PK_SIZE {

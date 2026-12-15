@@ -77,10 +77,75 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ env.FILE }}
 
+  wallet:
+    name: wallet ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest,   bundles: nsis }
+          - { name: linux-x64,   os: ubuntu-22.04,     bundles: "deb,appimage" }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, bundles: deb }          # Raspberry Pi 4/5, 64-bit OS
+          - { name: macos-arm64, os: macos-latest,     bundles: dmg }
+          - { name: macos-x64,   os: macos-15-intel,   bundles: dmg }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: System dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-tauri*
+            apps/wallet/src-tauri/target
+          key: wallet-${{ matrix.name }}-${{ hashFiles('apps/wallet/src-tauri/Cargo.lock') }}
+          restore-keys: wallet-${{ matrix.name }}-
+
+      - name: Install Tauri CLI
+        shell: bash
+        run: command -v cargo-tauri || cargo install tauri-cli --version "^2" --locked
+
+      - name: Build installer
+        shell: bash
+        working-directory: apps/wallet/src-tauri
+        run: cargo tauri build --bundles ${{ matrix.bundles }}
+
+      - name: Collect installers with stable names
+        shell: bash
+        run: |
+          set -e
+          B=apps/wallet/src-tauri/target/release/bundle
+          mkdir out
+          case "${{ matrix.name }}" in
+            windows-x64) cp "$B"/nsis/*.exe out/adel-wallet-windows-x64-setup.exe ;;
+            linux-x64)   cp "$B"/deb/*.deb out/adel-wallet-linux-x64.deb; cp "$B"/appimage/*.AppImage out/adel-wallet-linux-x64.AppImage ;;
+            linux-arm64) cp "$B"/deb/*.deb out/adel-wallet-linux-arm64.deb ;;
+            macos-arm64) cp "$B"/dmg/*.dmg out/adel-wallet-macos-arm64.dmg ;;
+            macos-x64)   cp "$B"/dmg/*.dmg out/adel-wallet-macos-x64.dmg ;;
+          esac
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wallet-${{ matrix.name }}
+          path: out/*
+
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, wallet]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -109,7 +174,17 @@ jobs:
             | macOS Intel | `adel-macos-x64.tar.gz` |
             | Raspberry Pi 3/4/5 (64-bit OS) | `adel-linux-arm64.tar.gz` |
 
-            Verify with `SHA256SUMS.txt`. The binaries are not code-signed.
+            ### ADEL Wallet (graphical app)
+
+            | Platform | File |
+            |---|---|
+            | Windows x64 | `adel-wallet-windows-x64-setup.exe` |
+            | macOS Apple silicon | `adel-wallet-macos-arm64.dmg` |
+            | macOS Intel | `adel-wallet-macos-x64.dmg` |
+            | Linux x64 | `adel-wallet-linux-x64.AppImage` / `adel-wallet-linux-x64.deb` |
+            | Raspberry Pi 4/5 (64-bit OS) | `adel-wallet-linux-arm64.deb` |
+
+            Verify with `SHA256SUMS.txt`. The binaries and installers are not code-signed.
 
             Bootstrap node: `/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D`
           files: artifacts/*

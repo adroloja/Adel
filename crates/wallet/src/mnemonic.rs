@@ -48,6 +48,16 @@ impl Mnemonic {
         Mnemonic { inner }
     }
 
+    /// Rebuild a mnemonic from its 32 bytes of entropy.
+    pub fn from_entropy(entropy: &[u8]) -> Result<Self, MnemonicError> {
+        if entropy.len() != 32 {
+            return Err(MnemonicError::Invalid("entropy must be 32 bytes".into()));
+        }
+        let inner = bip39::Mnemonic::from_entropy(entropy)
+            .map_err(|e| MnemonicError::Invalid(e.to_string()))?;
+        Ok(Mnemonic { inner })
+    }
+
     /// Parse and validate a space-separated 24-word phrase.
     pub fn from_phrase(phrase: &str) -> Result<Self, MnemonicError> {
         let inner = bip39::Mnemonic::parse_normalized(phrase)

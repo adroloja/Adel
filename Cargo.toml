@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["apps"]
 members = [
     "crates/core",
     "crates/crypto",

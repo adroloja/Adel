@@ -72,6 +72,8 @@ type IpLimiter = RateLimiter<IpAddr, DefaultKeyedStateStore<IpAddr>, DefaultCloc
 struct AppState {
     ctx:     NodeContext,
     limiter: Arc<IpLimiter>,
+    /// Stricter per-IP limit for the unauthenticated wallet endpoint.
+    wallet_limiter: Arc<IpLimiter>,
     workers: Arc<tokio::sync::Semaphore>,
 }
 
@@ -99,13 +101,27 @@ impl RpcServer {
             }
         });
 
+        let wallet_quota = Quota::per_second(NonZeroU32::new(10).unwrap())
+            .allow_burst(NonZeroU32::new(30).unwrap());
+        let wallet_limiter = Arc::new(IpLimiter::keyed(wallet_quota));
+        let wsweeper = Arc::downgrade(&wallet_limiter);
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                let Some(l) = wsweeper.upgrade() else { break };
+                l.retain_recent();
+            }
+        });
+
         let workers = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_REQUESTS));
-        let state = AppState { ctx, limiter, workers };
+        let state = AppState { ctx, limiter, wallet_limiter, workers };
 
         let app = Router::new()
             .route("/", post(handle_rpc))
             .route("/health", get(health_handler))
             .route("/status", get(status_handler))
+            .route("/wallet-rpc", post(handle_wallet_rpc))
             .route("/openapi.json", get(openapi_handler))
             .layer(DefaultBodyLimit::max(MAX_RPC_BODY_BYTES))
             .with_state(state);
@@ -137,6 +153,73 @@ async fn status_handler(State(state): State<AppState>) -> Response {
         Json(body),
     )
         .into_response()
+}
+
+// ── Public wallet endpoint ────────────────────────────────────────────────────
+
+/// Methods a light wallet needs. Everything else (mining, mempool contents,
+/// block submission, validators) stays behind the token.
+const WALLET_METHODS: &[&str] = &[
+    "getchaininfo", "getblockcount", "getmempoolinfo", "getrawtransaction",
+    "getaddressbalance", "getaddressutxos", "getaddresstxs", "sendrawtransaction",
+];
+
+/// Client address for rate limiting. Forwarding headers are believed only when
+/// the TCP peer is the local reverse proxy (loopback or a private/bridge address).
+fn client_ip(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
+    let local = match peer.ip() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback(),
+    };
+    if local {
+        if let Some(ip) = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        {
+            return ip;
+        }
+    }
+    peer.ip()
+}
+
+/// `POST /wallet-rpc`: JSON-RPC limited to [`WALLET_METHODS`], no token, own rate limit.
+async fn handle_wallet_rpc(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if state.wallet_limiter.check_key(&client_ip(peer, &headers)).is_err() {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(JsonRpcResponse::err(Value::Null, -32099, "Rate limit exceeded")),
+        )
+            .into_response();
+    }
+    let req: JsonRpcRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(e) => {
+            return Json(JsonRpcResponse::err(Value::Null, -32700, format!("Parse error: {e}")))
+                .into_response();
+        }
+    };
+    if req.jsonrpc != "2.0" {
+        return Json(JsonRpcResponse::err(req.id, -32600, "Invalid Request: jsonrpc must be \"2.0\""))
+            .into_response();
+    }
+    if !WALLET_METHODS.contains(&req.method.as_str()) {
+        return Json(JsonRpcResponse::method_not_found(req.id, &req.method)).into_response();
+    }
+    let Ok(_permit) = state.workers.clone().acquire_owned().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let ctx = state.ctx.clone();
+    let runtime = tokio::runtime::Handle::current();
+    match tokio::task::spawn_blocking(move || runtime.block_on(dispatch(&ctx, req))).await {
+        Ok(resp) => Json(resp).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 // ── Health check ──────────────────────────────────────────────────────────────
@@ -837,4 +920,35 @@ async fn openapi_handler() -> impl IntoResponse {
         "security": [{ "BearerAuth": [] }]
     });
     Json(spec)
+}
+
+#[cfg(test)]
+mod wallet_endpoint_tests {
+    use super::*;
+
+    fn h(ip: &str) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        m.insert("x-real-ip", ip.parse().unwrap());
+        m
+    }
+
+    #[test]
+    fn forwarded_ip_is_trusted_only_from_the_local_proxy() {
+        let proxy: SocketAddr = "172.23.0.1:5555".parse().unwrap();
+        let stranger: SocketAddr = "203.0.113.9:5555".parse().unwrap();
+        assert_eq!(client_ip(proxy, &h("198.51.100.7")), "198.51.100.7".parse::<IpAddr>().unwrap());
+        assert_eq!(client_ip("127.0.0.1:1".parse().unwrap(), &h("198.51.100.7")), "198.51.100.7".parse::<IpAddr>().unwrap());
+        // A direct client cannot pick its own rate-limit bucket.
+        assert_eq!(client_ip(stranger, &h("198.51.100.7")), stranger.ip());
+        assert_eq!(client_ip(proxy, &HeaderMap::new()), proxy.ip());
+        assert_eq!(client_ip(proxy, &h("not-an-ip")), proxy.ip());
+    }
+
+    #[test]
+    fn wallet_endpoint_never_exposes_node_control_methods() {
+        for m in ["submitblock", "getworktemplate", "getmempool", "getmininginfo", "getvalidators", "stop"] {
+            assert!(!WALLET_METHODS.contains(&m), "{m} must stay behind the token");
+        }
+        assert!(WALLET_METHODS.contains(&"sendrawtransaction"));
+    }
 }
