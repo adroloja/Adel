@@ -1,0 +1,12 @@
+# ADEL testnet node. start-miner passes --testnet, the address and the thread count.
+[network]
+listen_addr     = "0.0.0.0:30333"
+bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D"]
+max_peers       = 32
+
+[storage]
+db_path = "./data/chaindb"
+
+[rpc]
+enabled     = true
+listen_addr = "127.0.0.1:8332"

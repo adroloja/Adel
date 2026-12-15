@@ -1,140 +1,115 @@
-name: Release Binaries
+name: Release
 
+# Push a tag like v0.1.0 to publish a release. "Run workflow" (manual) builds
+# everything and keeps the packages as workflow artifacts without publishing.
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
+  workflow_dispatch:
 
 jobs:
   build:
-    name: Build ${{ matrix.artifact }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
-            artifact: adel-linux-x86_64
-            binary: target/release/adel
-            use_cross: false
-
-          - os: windows-latest
-            artifact: adel-windows-x86_64.exe
-            binary: target/release/adel.exe
-            use_cross: false
-
-          - os: macos-latest
-            artifact: adel-macos-x86_64
-            binary: target/release/adel
-            use_cross: false
-
-          - os: ubuntu-22.04
-            artifact: adel-linux-aarch64
-            binary: target/aarch64-unknown-linux-gnu/release/adel
-            target: aarch64-unknown-linux-gnu
-            use_cross: true
+          - { name: windows-x64,  os: windows-latest,   exe: adel.exe, pkg: zip }
+          - { name: linux-x64,    os: ubuntu-22.04,     exe: adel,     pkg: tgz }
+          - { name: linux-arm64,  os: ubuntu-22.04-arm, exe: adel,     pkg: tgz }  # Raspberry Pi 3/4/5, 64-bit OS
+          - { name: macos-arm64,  os: macos-latest,     exe: adel,     pkg: tgz }  # Apple silicon
+          - { name: macos-x64,    os: macos-15-intel,   exe: adel,     pkg: tgz }  # Intel Macs
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install system dependencies (Linux x86_64)
-        if: runner.os == 'Linux' && matrix.use_cross == false
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libssl-dev clang
+      - name: System dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config clang libclang-dev
 
-      - name: Install system dependencies (macOS)
+      - name: System dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install cmake
 
-      - name: Install cross (ARM64)
-        if: matrix.use_cross == true
-        run: cargo install cross --git https://github.com/cross-rs/cross
-
-      - name: Cache Cargo registry
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-${{ matrix.artifact }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.artifact }}-cargo-
+            target
+          key: release-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-${{ matrix.name }}-
 
-      - name: Build (native)
-        if: matrix.use_cross == false
-        run: cargo build --release --bin adel
+      - name: Build
         shell: bash
+        run: cargo build --release --locked -p adel-node
 
-      - name: Build (cross — ARM64)
-        if: matrix.use_cross == true
-        run: cross build --release --bin adel --target aarch64-unknown-linux-gnu
-
-      - name: Copy binary
+      - name: Package
         shell: bash
-        run: cp ${{ matrix.binary }} ${{ matrix.artifact }}
+        run: |
+          set -e
+          NAME="adel-${{ matrix.name }}"
+          mkdir "$NAME"
+          cp "target/release/${{ matrix.exe }}" "$NAME/"
+          cp deploy/package/README.txt deploy/package/node.toml "$NAME/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp deploy/package/start-miner.bat "$NAME/"
+            7z a -tzip "$NAME.zip" "$NAME" > /dev/null
+            echo "FILE=$NAME.zip" >> "$GITHUB_ENV"
+          else
+            cp deploy/package/start-miner.sh "$NAME/"
+            chmod +x "$NAME/start-miner.sh" "$NAME/adel"
+            tar -czf "$NAME.tar.gz" "$NAME"
+            echo "FILE=$NAME.tar.gz" >> "$GITHUB_ENV"
+          fi
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Smoke test (binary starts and reports its version)
+        shell: bash
+        run: "target/release/${{ matrix.exe }} --version"
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          name: ${{ matrix.name }}
+          path: ${{ env.FILE }}
 
   release:
-    name: Create GitHub Release
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
-      - name: Create release
-        uses: softprops/action-gh-release@v2
+      - name: Checksums
+        run: cd artifacts && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
         with:
-          name: ADEL ${{ github.ref_name }}
+          name: ADEL ${{ github.ref_name }} (testnet)
           body: |
-            ## ADEL ${{ github.ref_name }}
+            ## ADEL ${{ github.ref_name }} — testnet miner
 
-            ### Download
+            Testnet: coins have no value. Download, unpack, follow `README.txt` inside.
 
             | Platform | File |
             |---|---|
-            | Linux x86_64 | `adel-linux-x86_64` |
-            | Linux ARM64 — Raspberry Pi 3/4/5 | `adel-linux-aarch64` |
-            | Windows x86_64 | `adel-windows-x86_64.exe` |
-            | macOS x86_64 | `adel-macos-x86_64` |
+            | Windows x64 | `adel-windows-x64.zip` |
+            | Linux x64 | `adel-linux-x64.tar.gz` |
+            | macOS Apple silicon | `adel-macos-arm64.tar.gz` |
+            | macOS Intel | `adel-macos-x64.tar.gz` |
+            | Raspberry Pi 3/4/5 (64-bit OS) | `adel-linux-arm64.tar.gz` |
 
-            ### Quick Start
+            Verify with `SHA256SUMS.txt`. The binaries are not code-signed.
 
-            1. Download the binary for your platform
-            2. Linux/macOS: `chmod +x adel-linux-x86_64 && mv adel-linux-x86_64 adel`
-            3. Create a wallet: `./adel wallet --data-dir ./wallet new mywallet`
-            4. Follow the [Mining Guide](https://github.com/${{ github.repository }}/blob/main/MINING_GUIDE.md)
-
-            ### Bootstrap node
-
-            ```
-            /ip4/217.160.248.238/tcp/30333
-            ```
-
-            ### Changelog
-            See commit history for changes in this release.
-          files: |
-            artifacts/adel-linux-x86_64/adel-linux-x86_64
-            artifacts/adel-linux-aarch64/adel-linux-aarch64
-            artifacts/adel-windows-x86_64.exe/adel-windows-x86_64.exe
-            artifacts/adel-macos-x86_64/adel-macos-x86_64
+            Bootstrap node: `/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D`
+          files: artifacts/*
           draft: false
           prerelease: false

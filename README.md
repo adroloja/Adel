@@ -49,7 +49,7 @@ Create `node.toml`:
 ```toml
 [network]
 listen_addr     = "0.0.0.0:30333"
-bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333"]
+bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D"]
 
 [storage]
 db_path = "./data/chaindb"
@@ -94,8 +94,8 @@ For a full mining guide see [MINING_GUIDE.md](MINING_GUIDE.md).
 sudo apt-get install -y build-essential cmake pkg-config libssl-dev clang
 
 # Clone and build
-git clone https://github.com/YOUR_USERNAME/bitgold
-cd bitgold
+git clone https://github.com/adroloja/Adel
+cd Adel
 cargo build --release
 
 ./target/release/adel --version
@@ -112,7 +112,7 @@ cargo build --release
 | Mainnet P2P port | 30333 |
 | Mainnet RPC port | 8332 |
 | Testnet P2P port | 30334 |
-| Bootstrap node | `/ip4/217.160.248.238/tcp/30333` |
+| Bootstrap node | `/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D` |
 | Address format | `adel1…` (Bech32m, mainnet) |
 
 ---

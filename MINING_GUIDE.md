@@ -70,7 +70,7 @@ Create a file called `node.toml` in the same folder as the `adel` binary:
 ```toml
 [network]
 listen_addr     = "0.0.0.0:30333"
-bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333"]
+bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D"]
 max_peers       = 128
 
 [storage]
@@ -154,7 +154,7 @@ Each miner needs its own `node.toml` with a unique P2P port and its own wallet a
 ```toml
 [network]
 listen_addr     = "0.0.0.0:30333"
-bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333"]
+bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D"]
 
 [mining]
 enabled          = true
@@ -166,7 +166,7 @@ coinbase_address = "ADDRESS_OF_PC_A"
 ```toml
 [network]
 listen_addr     = "0.0.0.0:30333"
-bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333"]
+bootstrap_peers = ["/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D"]
 
 [mining]
 enabled          = true

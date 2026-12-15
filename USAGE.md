@@ -49,8 +49,8 @@ rustup update stable
 ## 2. Build from Source
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/bitgold
-cd bitgold
+git clone https://github.com/adroloja/Adel
+cd Adel
 
 # Release build (recommended for mining and production)
 cargo build --release
@@ -98,7 +98,7 @@ cargo build --release
 # Connect to the bootstrap node
 ./target/release/adel start \
   --listen-addr 0.0.0.0:30333 \
-  --peer /ip4/217.160.248.238/tcp/30333 \
+  --peer /ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D \
   --mine \
   --coinbase-address YOUR_ADDRESS
 ```
@@ -211,7 +211,7 @@ The node automatically looks for `node.toml` in `<db-path>/../node.toml`, or you
 listen_addr     = "0.0.0.0:30333"
 # Bootstrap peers in libp2p multiaddr format
 bootstrap_peers = [
-    "/ip4/217.160.248.238/tcp/30333",
+    "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D",
 ]
 # Maximum total peer connections
 max_peers       = 128

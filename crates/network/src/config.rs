@@ -6,15 +6,11 @@ use adel_core::params::{
 };
 use serde::{Deserialize, Serialize};
 
-const MAINNET_SEEDS: &[&str] = &[
-    "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWGmH4jnfEUmiE3pwXyWzqYHQCKzfCTe8pXLBQaXYFyVyN",
-];
+/// Mainnet has not launched: no seeds yet (the old seed ran an incompatible chain).
+const MAINNET_SEEDS: &[&str] = &[];
 
 const TESTNET_SEEDS: &[&str] = &[
-    "/ip4/51.158.100.10/tcp/30334/p2p/12D3KooWTestNet1aXVBizMqpE5sqjVDh8pGrZ4FgZfZFn3HPLL",
-    "/ip4/51.158.101.20/tcp/30334/p2p/12D3KooWTestNet2bYNBEmHNPMSTpkGVBizMqpE5sqjVDh8pGrZ4",
-    "/ip4/51.158.102.30/tcp/30334/p2p/12D3KooWTestNet3cEyoppNCUx8Yx66oV9fJnriXwCZXwDxR9hu",
-    "/ip4/51.158.103.40/tcp/30334/p2p/12D3KooWTestNet4dPpYAFgMNUHfFpk1KzT4hxFFa3v5J3uD5fJ",
+    "/ip4/217.160.248.238/tcp/30333/p2p/12D3KooWD54zRPe7nFwCSpYsuZ5YLLndByTQUNCipLPH99PBpW3D",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
