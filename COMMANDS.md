@@ -95,7 +95,7 @@ Guarda las **24 palabras** y la contraseña. Sin ellas no hay recuperación posi
 ```bash
 ./adl wallet balance <DIRECCION_O_HASH> --rpc-url http://127.0.0.1:8332
 ```
-> Acepta dirección base58check (`3...`) o hash hex de 40 caracteres.
+> Acepta dirección `adel1…`/`tadel1…` o hash hex de 40 caracteres.
 
 ### Enviar ADL
 ```bash
@@ -117,9 +117,8 @@ Guarda las **24 palabras** y la contraseña. Sin ellas no hay recuperación posi
 
 ### Restaurar wallet (necesitas wallet.dat + seed)
 ```bash
-./adl wallet restore \
-  --seed "palabra1 palabra2 ... palabra24" \
-  --data-dir ./data/wallet
+./adel wallet --data-dir ./data/wallet restore
+# Pide las 24 palabras y la contraseña; no las pases como argumento
 ```
 
 ---

@@ -1,5 +1,6 @@
 pub mod behaviour;
 pub mod config;
+mod guard;
 pub mod events;
 pub mod peer;
 pub mod protocol;

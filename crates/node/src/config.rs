@@ -173,7 +173,7 @@ impl NodeConfig {
     ///
     /// Accepts two formats:
     /// - Bech32m (`adel1…`): produced by `adel_core::address::Address::to_bech32()`
-    /// - Base58check (`3…`): produced by `adel wallet new` / `adel_crypto::Address`
+    /// - Base58check (`3…`): legacy, printed by `adel wallet new` up to 0.3.0
     ///
     /// Empty means the all-zero burn address.  Anything else unparseable is an
     /// error: mining to it would destroy every reward.
@@ -185,7 +185,7 @@ impl NodeConfig {
     }
 }
 
-/// The 20-byte hash of a bech32m or base58check address.
+/// The 20-byte hash of a bech32m (or legacy base58check) address.
 pub fn parse_address(text: &str) -> anyhow::Result<[u8; 20]> {
     if let Ok(addr) = adel_core::address::Address::from_bech32(text) {
         return Ok(addr.hash);

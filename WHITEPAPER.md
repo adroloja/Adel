@@ -44,6 +44,8 @@ And where, at last, financial freedom ceases to be a promise… and becomes a re
 
 ---
 
+> **Implementation status:** the network runs on **Proof of Work only**. Proof of Stake and BFT finality are a design that is **not active**: no block is final, and confirmations are probabilistic, as in Bitcoin. Activating them will require a network upgrade. If emission ends before that, mining continues with fees as the only reward.
+
 ## Abstract
 
 ADEL is a Layer-1 cryptocurrency designed to be a long-term store of value in a world increasingly threatened by quantum computing advances. Unlike existing cryptocurrencies that rely on elliptic curve cryptography (ECDSA, Ed25519) — algorithms that will become breakable once large-scale quantum computers exist — ADEL uses **ML-DSA-65** (FIPS 204, ML-DSA-65) for every signature from the very first block. No migration, no upgrade path needed: ADEL is quantum-resistant at genesis.
@@ -142,7 +144,7 @@ Both phases share the same:
 - Post-quantum signature scheme (ML-DSA-65)
 - BLAKE3 hashing (blocks, addresses, Merkle trees)
 - UTXO transaction model
-- BFT finality layer (active throughout)
+- BFT finality layer (planned, not active)
 - P2P network (libp2p)
 
 ---
@@ -257,6 +259,8 @@ At one block every 30 seconds (2,880 blocks/day), each halving era lasts exactly
 
 ## 6. Automatic PoW → PoS Transition
 
+> Planned design, not implemented yet.
+
 One of ADEL's most distinctive design decisions is its **fully automatic, code-enforced transition** from Proof-of-Work to Proof-of-Stake. No governance vote, no hard fork, no human coordination is required.
 
 ### 6.1 Trigger Condition
@@ -297,6 +301,8 @@ The automatic transition solves a fundamental problem in proof-of-work networks:
 ---
 
 ## 7. Proof-of-Stake Phase
+
+> Planned design, not implemented yet.
 
 ### 7.1 Validator Requirements
 
@@ -351,6 +357,8 @@ This model is **strictly non-inflationary**: the total ADEL supply can only decr
 ---
 
 ## 8. BFT Finality
+
+> Planned design, not implemented yet. Today no checkpoint is final.
 
 ### 8.1 The Finality Problem
 
@@ -494,7 +502,7 @@ Advantages over the account model:
 4. Mempool validates: signatures + UTXO availability + fee ≥ 1 sat
 5. Miner includes in next block
 6. Block accepted: UTXOs spent, new UTXOs created
-7. After 5 blocks (~2.5 min): BFT checkpoint → transaction is FINAL
+7. Each further block makes a reversal less likely (planned: BFT checkpoints make it final)
 ```
 
 ### 11.3 Mempool
@@ -519,7 +527,7 @@ Fees are explicit and declared by the sender. There is no implicit fee calculati
 
 During the PoW phase, an attacker controlling >50% of network hashrate could potentially rewrite recent blocks. ADEL mitigates this through:
 
-1. **BFT finality:** even with 51% hashrate, blocks older than 5 blocks (2.5 min) are protected by BFT checkpoints. An attacker cannot revert finalized blocks without also controlling ≥1/3 of staked ADEL.
+1. **BFT finality (planned, not active):** even with 51% hashrate, blocks older than 5 blocks (2.5 min) are protected by BFT checkpoints. An attacker cannot revert finalized blocks without also controlling ≥1/3 of staked ADEL.
 
 2. **RandomX:** ASIC resistance keeps mining distributed across many participants, making it expensive to accumulate 51% of hashrate.
 
@@ -556,7 +564,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 | Hard supply cap | 21M BTC | No (issuance ongoing) | No | **17M ADEL** |
 | PoW algorithm | SHA-256 (ASIC) | Ethash (was GPU) | — | **RandomX (CPU)** |
 | Consensus | PoW only | PoS (post-Merge) | PoH + PoS | **PoW → PoS** |
-| Finality | Probabilistic | ~12 min | ~400ms (optimistic) | **~2.5 min (BFT)** |
+| Finality | Probabilistic | ~12 min | ~400ms (optimistic) | **Probabilistic (BFT planned)** |
 | Fee burn | No | Yes (EIP-1559) | Partial | **Yes (30%)** |
 | Deflationary in Phase 2 | No | Partially | No | **Yes (strictly)** |
 | ASIC resistance | No | N/A | N/A | **Yes (RandomX)** |
@@ -571,7 +579,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 - [x] Core protocol implementation (blocks, transactions, UTXO)
 - [x] ML-DSA-65 signature scheme integrated
 - [x] RandomX Proof-of-Work mining
-- [x] BFT finality layer (every 5 blocks)
+- [ ] BFT finality layer (every 5 blocks)
 - [x] P2P network (libp2p, Kademlia, GossipSub)
 - [x] RocksDB persistent storage
 - [x] JSON-RPC 2.0 API

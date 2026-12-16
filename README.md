@@ -1,6 +1,8 @@
 # ADEL
 
-> Post-Quantum Sound Money — PoW → PoS | ML-DSA-65 · BLAKE3 · RandomX
+> Post-Quantum Sound Money | ML-DSA-65 · BLAKE3 · RandomX
+
+> **Implementation status:** the network runs on **Proof of Work only**. Proof of Stake and BFT finality are a design that is **not active**: no block is final, and confirmations are probabilistic, as in Bitcoin. Activating them will require a network upgrade. If emission ends before that, mining continues with fees as the only reward.
 
 ADEL is a Layer-1 cryptocurrency built from the ground up with post-quantum cryptography. Every signature uses **ML-DSA-65** (FIPS 204, formerly CRYSTALS-Dilithium3), making it secure against both classical and quantum computers from day one.
 
@@ -13,13 +15,13 @@ ADEL is a Layer-1 cryptocurrency built from the ground up with post-quantum cryp
 | **Supply** | 17,000,000 ADEL hard cap |
 | **Block reward** | 4.3125 ADEL → halves every 2,102,400 blocks (~2 years); emission ends after ~8 years |
 | **Block time** | 30 seconds |
-| **Finality** | BFT checkpoint every 5 blocks (~2.5 min) |
+| **Finality** | Probabilistic (PoW). BFT checkpoints are planned |
 | **Signatures** | ML-DSA-65 (FIPS 204, NIST Level 3) |
 | **Hashing** | BLAKE3 (blocks, addresses, Merkle tree) |
 | **PoW algorithm** | RandomX (CPU-friendly, ASIC-resistant) |
 | **Fees** | 1 satoshi minimum · 30% burned permanently |
-| **Phase 2** | Automatic PoW→PoS transition when emission ends (block 8,409,600) |
-| **PoS rewards** | 70% of fees distributed proportional to stake |
+| **Phase 2 (planned)** | PoW→PoS transition when emission ends (block 8,409,600) |
+| **PoS rewards (planned)** | 70% of fees distributed proportional to stake |
 
 ---
 
@@ -123,7 +125,7 @@ cargo build --release
 Phase 1 — Proof of Work
   Genesis → reward halves every ~2 years (4 eras) → 17M ADEL fully mined at ~8 years
 
-Phase 2 — Proof of Stake (automatic transition)
+Phase 2 — Proof of Stake (planned, not active yet)
   ≥100 validators register → PoS activates
   Validators earn 70% of fees proportional to stake
   30% of every fee is permanently burned (deflationary)

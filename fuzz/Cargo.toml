@@ -1,0 +1,37 @@
+[package]
+name    = "adel-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+adel-core     = { path = "../crates/core" }
+adel-network  = { path = "../crates/network" }
+
+[[bin]]
+name  = "decode_block"
+path  = "fuzz_targets/decode_block.rs"
+test  = false
+doc   = false
+bench = false
+
+[[bin]]
+name  = "decode_p2p"
+path  = "fuzz_targets/decode_p2p.rs"
+test  = false
+doc   = false
+bench = false
+
+[[bin]]
+name  = "parse_address"
+path  = "fuzz_targets/parse_address.rs"
+test  = false
+doc   = false
+bench = false
+
+# Not part of the main workspace: it needs a nightly compiler.
+[workspace]

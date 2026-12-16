@@ -123,17 +123,14 @@ enum WalletCommands {
         /// Friendly label for this key (e.g. "main", "savings")
         label: String,
     },
-    /// Restore a wallet from its 24-word mnemonic seed (requires wallet.dat)
-    Restore {
-        /// 24-word mnemonic phrase (space-separated, in quotes)
-        #[arg(long)]
-        seed: String,
-    },
+    /// Open a wallet with its 24-word mnemonic seed (requires wallet.dat);
+    /// the words are asked for, never taken from the command line
+    Restore,
     /// List all addresses stored in the wallet
     List,
     /// Query confirmed balance for an address (hex address hash)
     Balance {
-        /// 20-byte address hash as 40 hex chars, OR base58check Adel address
+        /// 20-byte address hash as 40 hex chars, OR adel1… address
         address: String,
         /// JSON-RPC address of the running node
         #[arg(long, default_value = "http://127.0.0.1:8332")]
@@ -141,7 +138,7 @@ enum WalletCommands {
     },
     /// Send ADEL to a recipient address
     Send {
-        /// Recipient: adel1… / base58check address, or 40 hex chars
+        /// Recipient: adel1… address, or 40 hex chars
         #[arg(long)]
         to: String,
         /// Amount in ADEL (e.g. 1.5)
@@ -362,6 +359,16 @@ async fn run_wallet_command(
     use adel_core::Hash256;
     use adel_rpc::types::{AddressUtxoEntry, BalanceInfo, TxHistoryEntry};
 
+    // Keystore addresses are mainnet ones; show the selected network's prefix.
+    let shown = |ks: &Keystore, label: &str| -> String {
+        let testnet = chain_id == adel_core::params::CHAIN_ID_TESTNET;
+        match ks.get_keypair(label) {
+            Some(kp) if testnet => adel_core::Address::from_pubkey_testnet(&kp.public_key).to_bech32(),
+            Some(kp) => adel_core::Address::from_pubkey(&kp.public_key).to_bech32(),
+            None => String::new(),
+        }
+    };
+
     std::fs::create_dir_all(&data_dir)?;
     let wallet_path = data_dir.join("wallet.dat");
 
@@ -388,7 +395,7 @@ async fn run_wallet_command(
                 (Keystore::new_with_mnemonic(&mnemonic), password)
             };
 
-            let addr = ks.generate_key(&label)?;
+            ks.generate_key(&label)?;
             ks.save(&wallet_path, &password)
                 .map_err(|e| anyhow::anyhow!("failed to save wallet: {e}"))?;
 
@@ -399,7 +406,7 @@ async fn run_wallet_command(
 
             println!();
             println!("  Label:        {label}");
-            println!("  Address:      {addr}");
+            println!("  Address:      {}", shown(&ks, &label));
             println!("  Hash (20 B):  {}", hex::encode(hash20));
             println!("  Wallet file:  {}", wallet_path.display());
             println!();
@@ -407,7 +414,7 @@ async fn run_wallet_command(
         }
 
         // ── wallet restore ────────────────────────────────────────────────────
-        WalletCommands::Restore { seed } => {
+        WalletCommands::Restore => {
             if !wallet_path.exists() {
                 anyhow::bail!(
                     "wallet.dat not found at {}. Restore requires the encrypted wallet \
@@ -415,14 +422,16 @@ async fn run_wallet_command(
                     wallet_path.display()
                 );
             }
-            let mnemonic = Mnemonic::from_phrase(&seed)
+            // Never an argument: it would stay in the shell history (audit M-07).
+            let phrase = rpassword_prompt("Wallet mnemonic (24 words): ")?;
+            let mnemonic = Mnemonic::from_phrase(&phrase)
                 .map_err(|e| anyhow::anyhow!("invalid seed: {e}"))?;
             let password = rpassword_prompt("Wallet password: ")?;
             let ks = Keystore::load(&wallet_path, &password, Some(&mnemonic))
                 .map_err(|e| anyhow::anyhow!("failed to open wallet: {e}"))?;
             println!("Wallet unlocked. Keys found:");
-            for (label, addr) in ks.list() {
-                println!("  {label:24}  {addr}");
+            for (label, _) in ks.list() {
+                println!("  {label:24}  {}", shown(&ks, &label));
             }
         }
 
@@ -439,8 +448,8 @@ async fn run_wallet_command(
             } else {
                 println!("{:24}  {}", "Label", "Address");
                 println!("{}", "-".repeat(70));
-                for (label, addr) in ks.list() {
-                    println!("{label:24}  {addr}");
+                for (label, _) in ks.list() {
+                    println!("{label:24}  {}", shown(&ks, &label));
                 }
             }
         }

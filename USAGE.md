@@ -1,6 +1,8 @@
 # ADEL — Usage Guide
 
-> Post-Quantum Sound Money | PoW→PoS | ML-DSA-65 + BLAKE3 + RandomX
+> Post-Quantum Sound Money | ML-DSA-65 + BLAKE3 + RandomX
+
+> **Implementation status:** the network runs on **Proof of Work only**. Proof of Stake and BFT finality are a design that is **not active**: no block is final, and confirmations are probabilistic, as in Bitcoin. Activating them will require a network upgrade. If emission ends before that, mining continues with fees as the only reward.
 
 ---
 
@@ -190,9 +192,8 @@ The wallet uses **ML-DSA-65** (FIPS 204) for post-quantum signatures. The `walle
 
 ```bash
 ./target/release/adel wallet --data-dir ./wallet \
-  restore \
-  --seed "word1 word2 word3 ... word24"
-# Asks for wallet password
+  restore
+# Asks for the 24 words and the wallet password (never pass them as arguments)
 ```
 
 ---
@@ -225,7 +226,7 @@ db_path = "./data/chaindb"
 enabled          = true
 # Number of threads (0 = all available CPUs)
 threads          = 0
-# Coinbase reward address (base58check from `adel wallet new`, or adel1... bech32m)
+# Coinbase reward address (adel1..., tadel1... on testnet)
 # If empty, rewards go to the burn address (lost)
 coinbase_address = "YOUR_ADDRESS_HERE"
 
@@ -284,6 +285,8 @@ Block 8,409,600   → 0 (emission complete: 17,000,000 ADEL)
 ---
 
 ## 7. Staking and Validators (PoS Phase)
+
+> Not active yet: these commands describe the planned design.
 
 The PoS transition activates automatically when:
 1. Emission has ended (block 8,409,600 — all 17,000,000 ADEL mined)

@@ -30,6 +30,7 @@ use adel_core::{
 use crate::{
     behaviour::{AdelBehaviour, AdelBehaviourEvent, BincodeSyncCodec, SyncRequest, SyncResponse},
     config::NetworkConfig,
+    guard::PeerGuard,
     events::{BlockRequestId, NetworkCommand, NetworkEvent, Verdict},
     peer::{PeerDirection, PeerInfo, PeerManager},
     protocol::{TxAnnouncement, WireBftVote},
@@ -53,13 +54,14 @@ impl Topics {
 
 // ── Ban scoring ───────────────────────────────────────────────────────────────
 
-/// Invalid messages after which a peer is blocked until restart.
+/// Invalid messages after which a peer and its address are blocked.
 const MAX_STRIKES: u32 = 3;
 
 /// Record a strike; at [`MAX_STRIKES`] the peer is blocked and disconnected.
 /// Strikes survive reconnection.
 async fn penalize(
     swarm: &mut Swarm<AdelBehaviour>,
+    guard: &mut PeerGuard,
     strikes: &mut HashMap<PeerId, u32>,
     ibd: &mut Option<IbdState>,
     event_tx: &mpsc::Sender<NetworkEvent>,
@@ -73,6 +75,8 @@ async fn penalize(
     if *n == MAX_STRIKES {
         warn!(peer = %peer, "peer banned");
         swarm.behaviour_mut().banned.block_peer(peer);
+        // A new key is free, so the address is banned too, across restarts.
+        guard.ban(peer);
         // Do not await: the node may be blocked sending us a command.
         let _ = event_tx.try_send(NetworkEvent::PeerBanned { peer_id: peer });
     }
@@ -94,6 +98,12 @@ impl IbdState {
         if self.target_height == 0 { return 100.0; }
         (self.next_height as f32 / self.target_height as f32 * 100.0).min(100.0)
     }
+}
+
+/// Whether `blocks` are a plausible answer to "give me the blocks from `start`".
+fn batch_is_consecutive(blocks: &[Block], start: u64) -> bool {
+    blocks.len() <= usize::from(SYNC_BATCH_SIZE)
+        && blocks.iter().zip(0u64..).all(|(b, i)| start.checked_add(i) == Some(b.height()))
 }
 
 // ── SwarmManager ──────────────────────────────────────────────────────────────
@@ -351,7 +361,9 @@ async fn swarm_task(
     }
 
     // State
-    let peer_manager = PeerManager::new(config.min_connections, config.max_connections);
+    let peer_manager = PeerManager::new(config.max_outbound, config.max_inbound);
+    let ban_file = config.identity_path.as_ref().map(|p| p.with_extension("banned"));
+    let mut guard = PeerGuard::load(ban_file);
     let mut ibd: Option<IbdState> = None;
     // pending_responses: maps our opaque BlockRequestId → (InboundRequestId, ResponseChannel)
     let mut pending_resp: HashMap<BlockRequestId, (InboundRequestId, ResponseChannel<SyncResponse>)> = HashMap::new();
@@ -368,7 +380,7 @@ async fn swarm_task(
                     event, &mut swarm, &peer_manager,
                     &event_tx, &mut ibd, &mut pending_resp, &mut next_resp_id,
                     local_height,
-                    &topics, &mut strikes,
+                    &topics, &mut strikes, &mut guard,
                 ).await;
             }
             cmd = cmd_rx.recv() => {
@@ -376,7 +388,7 @@ async fn swarm_task(
                     None => break,
                     Some(cmd) => handle_command(
                         cmd, &mut swarm, &peer_manager, &mut ibd, &mut pending_resp,
-                        &mut local_height, &topics, &mut strikes, &event_tx,
+                        &mut local_height, &topics, &mut strikes, &event_tx, &mut guard,
                     ).await,
                 }
             }
@@ -404,13 +416,19 @@ async fn handle_swarm_event(
     local_height: u64,
     topics: &Topics,
     strikes: &mut HashMap<PeerId, u32>,
+    guard: &mut PeerGuard,
 ) {
     match event {
         SwarmEvent::NewListenAddr { address, .. } => {
             info!(addr = %address, "listening");
         }
-        SwarmEvent::ConnectionEstablished { peer_id, endpoint, .. } => {
+        SwarmEvent::ConnectionEstablished { peer_id, connection_id, endpoint, .. } => {
             let address  = endpoint.get_remote_address().clone();
+            if !guard.admit(connection_id, peer_id, &address, !endpoint.is_dialer()) {
+                debug!(peer = %peer_id, addr = %address, "connection refused (banned or subnet full)");
+                swarm.close_connection(connection_id);
+                return;
+            }
             let direction = if endpoint.is_dialer() { PeerDirection::Outbound } else { PeerDirection::Inbound };
             let info = PeerInfo::new(peer_id.to_string(), address.to_string(), direction);
             peer_manager.add(info);
@@ -423,7 +441,14 @@ async fn handle_swarm_event(
                 let _ = swarm.behaviour_mut().request_response.send_request(&peer_id, SyncRequest::GetStatus);
             }
         }
-        SwarmEvent::ConnectionClosed { peer_id, .. } => {
+        SwarmEvent::ConnectionClosed { peer_id, connection_id, num_established, .. } => {
+            guard.closed(connection_id);
+            if num_established > 0 {
+                return;
+            }
+            if ibd.as_ref().is_some_and(|s| s.sync_peer == peer_id) {
+                *ibd = None;
+            }
             peer_manager.remove(&peer_id.to_string());
             debug!(peer = %peer_id, "connection closed");
             let _ = event_tx.send(NetworkEvent::PeerDisconnected { peer_id }).await;
@@ -434,7 +459,7 @@ async fn handle_swarm_event(
         SwarmEvent::Behaviour(behaviour_event) => {
             handle_behaviour_event(
                 behaviour_event, swarm, event_tx, ibd,
-                pending_resp, next_resp_id, local_height, topics, strikes,
+                pending_resp, next_resp_id, local_height, topics, strikes, guard,
             ).await;
         }
         _ => {}
@@ -451,6 +476,7 @@ async fn handle_behaviour_event(
     local_height: u64,
     topics: &Topics,
     strikes: &mut HashMap<PeerId, u32>,
+    guard: &mut PeerGuard,
 ) {
     match event {
         // ── Gossipsub ────────────────────────────────────────────────────────
@@ -482,7 +508,7 @@ async fn handle_behaviour_event(
                     let _ = swarm.behaviour_mut().gossipsub.report_message_validation_result(
                         &message_id, &from, MessageAcceptance::Reject,
                     );
-                    penalize(swarm, strikes, ibd, event_tx, from).await;
+                    penalize(swarm, guard, strikes, ibd, event_tx, from).await;
                 }
             }
         }
@@ -575,6 +601,16 @@ async fn handle_behaviour_event(
                                 }
                             }
                             SyncResponse::Blocks(blocks) => {
+                                // The peer's claimed height is only believed as far
+                                // as it can deliver consecutive blocks (audit M-05).
+                                let honest = ibd.as_ref()
+                                    .is_some_and(|s| batch_is_consecutive(&blocks, s.next_height));
+                                if !honest {
+                                    warn!(peer = %peer, "sync batch is not the blocks requested");
+                                    *ibd = None;
+                                    penalize(swarm, guard, strikes, ibd, event_tx, peer).await;
+                                    return;
+                                }
                                 if let Some(state) = ibd.as_mut() {
                                     state.pending = None;
                                     let batch = blocks.len() as u64;
@@ -608,7 +644,8 @@ async fn handle_behaviour_event(
                                     }
                                 }
                             }
-                            _ => {}
+                            // Anything else would leave the sync waiting forever.
+                            _ => *ibd = None,
                         }
                     } else {
                         // Status response for deciding IBD start
@@ -658,6 +695,7 @@ async fn handle_command(
     topics: &Topics,
     strikes: &mut HashMap<PeerId, u32>,
     event_tx: &mpsc::Sender<NetworkEvent>,
+    guard: &mut PeerGuard,
 ) {
     match cmd {
         NetworkCommand::BroadcastBlock(block) => {
@@ -692,10 +730,10 @@ async fn handle_command(
                 .gossipsub
                 .report_message_validation_result(&message_id, &from, acceptance);
             if verdict == Verdict::Reject {
-                penalize(swarm, strikes, ibd, event_tx, from).await;
+                penalize(swarm, guard, strikes, ibd, event_tx, from).await;
             }
         }
-        NetworkCommand::Penalize(peer) => penalize(swarm, strikes, ibd, event_tx, peer).await,
+        NetworkCommand::Penalize(peer) => penalize(swarm, guard, strikes, ibd, event_tx, peer).await,
         NetworkCommand::SyncFrom(peer) => {
             if ibd.is_none() {
                 swarm.behaviour_mut().request_response.send_request(&peer, SyncRequest::GetStatus);
@@ -743,5 +781,26 @@ async fn handle_command(
         NetworkCommand::UpdateLocalHeight(h) => {
             *local_height = h;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adel_core::{block::BlockHeader, U256};
+
+    fn block(height: u64) -> Block {
+        let header = BlockHeader::new_pow([0; 32], [0; 32], 0, height, U256::MAX);
+        Block { header, transactions: vec![], validator_signatures: vec![] }
+    }
+
+    #[test]
+    fn only_consecutive_blocks_advance_the_sync() {
+        assert!(batch_is_consecutive(&[], 7));
+        assert!(batch_is_consecutive(&[block(7), block(8)], 7));
+        // The same old blocks again and again would keep the sync busy forever.
+        assert!(!batch_is_consecutive(&[block(1), block(2)], 7));
+        assert!(!batch_is_consecutive(&[block(7), block(7)], 7));
+        assert!(!batch_is_consecutive(&[block(u64::MAX), block(0)], u64::MAX));
     }
 }

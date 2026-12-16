@@ -25,13 +25,6 @@ pub struct Address {
 }
 
 impl Address {
-    /// The canonical burn address (all-zero hash, mainnet).
-    pub const BURN: Self = Address {
-        version: ADDR_VERSION_MAINNET,
-        hash: [0u8; 20],
-        checksum: [0u8; 4], // computed lazily in burn_address()
-    };
-
     /// Derive a mainnet address from a raw 1,952-byte Dilithium3 public key.
     pub fn from_pubkey(pubkey_bytes: &[u8]) -> Self {
         Self::from_pubkey_versioned(pubkey_bytes, ADDR_VERSION_MAINNET)

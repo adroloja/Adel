@@ -10,7 +10,8 @@ use adel_core::{
     transaction::{CoinbaseData, Transaction, TxFlags, TxInput, TxOutput},
 };
 
-/// Mainnet genesis timestamp: 2026-03-17 00:00:00 UTC in milliseconds.
+/// Genesis timestamp of both networks: 2025-03-17 00:00:00 UTC in milliseconds.
+/// Mainnet must get its launch date (and a launch message) before it starts.
 pub const GENESIS_TIMESTAMP_MS: u64 = 1_742_169_600_000;
 
 /// Coinbase message embedded in the genesis transaction.
@@ -85,4 +86,16 @@ pub fn print_genesis_info(block: &Block) {
     println!("  Reward:    {:.8} ADEL", reward_adel);
     println!("  Message:   {}", msg);
     println!("  Txs:       {}", block.transactions.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Testnet is live: a different genesis would split it in two.
+    #[test]
+    fn testnet_genesis_is_frozen() {
+        let hash = build_genesis([0; 20], true).hash();
+        assert_eq!(hex::encode(hash), "18d2c8b216fb46e7c7c54ede002e3b7216112a5add8b10b5d20251194fca7a1c");
+    }
 }

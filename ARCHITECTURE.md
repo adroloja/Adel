@@ -7,7 +7,7 @@ ADEL is a Layer-1 cryptocurrency with two consensus phases and native post-quant
 | Phase | Consensus | Period |
 |---|---|---|
 | **Phase 1 — Mining** | Proof-of-Work (RandomX) | Genesis until block 8,409,600 (~8 years, 17,000,000 ADEL mined) |
-| **Phase 2 — Staking** | Proof-of-Stake + BFT | Automatic, after emission ends |
+| **Phase 2 — Staking** | Proof-of-Stake + BFT | Planned, not active |
 
 The transition is **deterministic and automatic**: once `height >= EMISSION_END_HEIGHT` (8,409,600) the subsidy is 0, all 17,000,000 ADEL have been emitted, and the transition window opens. No hard fork, no human intervention required.
 
@@ -267,6 +267,8 @@ on a 24-thread desktop (~63 H/s per thread, ~1,200 H/s total in light mode) → 
 Re-measure on any machine with `cargo run --release -p adel-consensus --example hashrate`.
 
 ### 7.2 Phase 2 — Proof of Stake
+
+> **Implementation status:** the network runs on **Proof of Work only**. Proof of Stake and BFT finality are a design that is **not active**: no block is final, and confirmations are probabilistic, as in Bitcoin. Activating them will require a network upgrade. If emission ends before that, mining continues with fees as the only reward.
 
 **Activation:** first block where `reward(height) == 0` AND at least 100 validators are registered.
 
