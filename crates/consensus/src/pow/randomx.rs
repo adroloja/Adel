@@ -1,9 +1,11 @@
 //! RandomX integration (ASIC-resistant, CPU-friendly PoW hash function).
 //!
-//! ## Light mode
+//! ## Light and fast mode
 //!
-//! ADEL uses RandomX in **light mode** (256 MiB cache, no 2 GiB dataset) for
-//! both mining and verification, so that low-memory devices can participate.
+//! Both give the same hashes.  Verification always uses **light mode** (256 MiB
+//! cache), so any device can run a node.  Miners with enough memory use **fast
+//! mode** (2 GiB dataset), several times quicker: without it, an attacker who
+//! does would have that advantage over every honest miner.
 //!
 //! ## Seed (key) blocks
 //!
@@ -30,7 +32,7 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 
 #[cfg(feature = "pow")]
-use randomx_rs::{RandomXCache, RandomXFlag, RandomXVM};
+use randomx_rs::{RandomXCache, RandomXDataset, RandomXFlag, RandomXVM};
 
 use adel_core::Hash256;
 
@@ -147,6 +149,54 @@ pub fn cache_for_seed(seed: &Hash256) -> RandomXCacheHandle {
     handle
 }
 
+// ── Fast mode ────────────────────────────────────────────────────────────────
+
+/// Cheaply clonable handle to the 2 GiB dataset of one seed.
+#[cfg(feature = "pow")]
+#[derive(Clone)]
+struct DatasetHandle {
+    dataset: RandomXDataset,
+    flags: RandomXFlag,
+}
+
+// SAFETY: as for `RandomXCacheHandle`: the dataset is filled inside
+// `RandomXDataset::new`, before the handle exists, and only read afterwards.
+#[cfg(feature = "pow")]
+unsafe impl Send for DatasetHandle {}
+
+/// Process-wide dataset for the most recently mined seed.
+#[cfg(feature = "pow")]
+static SEED_DATASET: Mutex<Option<(Hash256, DatasetHandle)>> = Mutex::new(None);
+
+#[cfg(feature = "pow")]
+fn dataset_for_seed(seed: &Hash256) -> Result<DatasetHandle, randomx_rs::RandomXError> {
+    let mut slot = SEED_DATASET.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((s, handle)) = slot.as_ref() {
+        if s == seed {
+            return Ok(handle.clone());
+        }
+    }
+    // Release the old 2 GiB before allocating the new one.
+    *slot = None;
+    let flags = RandomXFlag::get_recommended_flags() | RandomXFlag::FLAG_FULL_MEM;
+    let cache = RandomXCache::new(RandomXFlag::get_recommended_flags(), &seed.0)?;
+    let handle = DatasetHandle { dataset: RandomXDataset::new(flags, cache, 0)?, flags };
+    *slot = Some((*seed, handle.clone()));
+    Ok(handle)
+}
+
+/// Build the fast-mode dataset for `seed` (about a minute, 2 GiB), once per
+/// seed.  On error, mine in light mode.
+#[cfg(feature = "pow")]
+pub fn prepare_fast_mode(seed: &Hash256) -> Result<(), String> {
+    dataset_for_seed(seed).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(not(feature = "pow"))]
+pub fn prepare_fast_mode(_seed: &Hash256) -> Result<(), String> {
+    Ok(())
+}
+
 // ── RandomXContext (VM) ────────────────────────────────────────────────────────
 
 /// A RandomX VM bound to one seed.  `Send` but not `Sync`: one per thread.
@@ -167,6 +217,20 @@ impl RandomXContext {
     /// Build a VM for `seed` using the shared process-wide cache.
     pub fn new_light(seed: &Hash256) -> Self {
         cache_for_seed(seed).new_vm()
+    }
+
+    /// A fast-mode VM, or a light one if the dataset cannot be had.
+    #[cfg(feature = "pow")]
+    pub fn new_fast(seed: &Hash256) -> Self {
+        dataset_for_seed(seed)
+            .and_then(|d| RandomXVM::new(d.flags, None, Some(d.dataset.clone())))
+            .map(|vm| RandomXContext { vm })
+            .unwrap_or_else(|_| Self::new_light(seed))
+    }
+
+    #[cfg(not(feature = "pow"))]
+    pub fn new_fast(seed: &Hash256) -> Self {
+        Self::new_light(seed)
     }
 
     /// Compute the PoW hash of `input`.
@@ -264,6 +328,19 @@ mod tests {
         let h1 = RandomXContext::new_light(&key).hash(input);
         assert_eq!(h1, pow_hash(&key, input));
         assert_eq!(h1, randomx_hash(&key, input));
+    }
+
+    /// Mining and verification must agree bit for bit.
+    #[cfg(feature = "pow")]
+    #[test]
+    #[ignore = "allocates 2 GiB and takes about a minute: cargo test -- --ignored"]
+    fn fast_mode_matches_light_mode() {
+        let key = Hash256::digest(b"epoch_key");
+        prepare_fast_mode(&key).unwrap();
+        let fast = RandomXContext::new_fast(&key);
+        for input in [&b"a"[..], b"header_bytes", &[7u8; 125]] {
+            assert_eq!(fast.hash(input), pow_hash(&key, input));
+        }
     }
 
     #[cfg(feature = "pow")]

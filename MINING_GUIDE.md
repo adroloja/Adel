@@ -10,7 +10,7 @@ ADEL uses **RandomX**, the same algorithm as Monero. It is specifically designed
 
 - **Block time:** 30 seconds
 - **Block reward:** 4.3125 ADEL (halves every 2,102,400 blocks ≈ 2 years; emission ends at ~8 years)
-- **Difficulty adjustment:** every 144 blocks (~72 minutes)
+- **Difficulty adjustment:** every block (moving average of the last 60)
 - **Coinbase maturity:** 20 confirmations before you can spend rewards
 
 ---
@@ -248,7 +248,7 @@ nc -zv 217.160.248.238 30333
 
 The miner initializes the RandomX cache (256 MiB, about a second) and the hashrate is sampled every 5 seconds. Wait for the first reading to appear.
 
-RandomX light mode is slow by design: expect roughly **50–70 H/s per CPU thread** on a modern desktop (≈1,200 H/s on 24 threads). Measure your machine with:
+The miner uses RandomX **fast mode** (2 GiB dataset, built in about a minute) when at least 3 GiB of memory are free: around **300 H/s per thread** on a modern desktop (≈7,600 H/s on 24 threads). With less memory, or with `--light-mining`, it uses light mode, about 6 times slower. Measure your machine with (`ADEL_FAST=1` for fast mode):
 
 ```bash
 cargo run --release -p adel-consensus --example hashrate -- <threads> 15

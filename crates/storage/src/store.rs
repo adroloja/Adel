@@ -20,6 +20,7 @@
 //! | UTXO bloom filter                | 10 bits/key  | Point-lookup speed, ~1 % FPR      |
 //! | Level-compaction dynamic levels  | enabled      | Minimises space amplification      |
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -124,6 +125,10 @@ pub struct ChainDB {
     tip_lock: Mutex<()>,
     /// Blocks that failed to connect, so they are not retried.
     invalid: Mutex<HashSet<[u8; 32]>>,
+    /// Height → hash that the chain must have there.
+    checkpoints: HashMap<u64, [u8; 32]>,
+    /// Most blocks replaced by one reorganisation since the database was opened.
+    max_reorg_depth: AtomicU64,
 }
 
 impl ChainDB {
@@ -196,11 +201,35 @@ impl ChainDB {
             chain_id,
             tip_lock: Mutex::new(()),
             invalid: Mutex::new(HashSet::new()),
+            checkpoints: HashMap::new(),
+            max_reorg_depth: AtomicU64::new(0),
         })
     }
 
     pub fn chain_id(&self) -> u32 {
         self.chain_id
+    }
+
+    /// Most blocks replaced by one reorganisation since the database was opened.
+    pub fn max_reorg_depth(&self) -> u64 {
+        self.max_reorg_depth.load(Ordering::Relaxed)
+    }
+
+    /// Require these blocks at these heights from now on.  Fails if the stored
+    /// chain already contradicts one.
+    pub fn set_checkpoints(&mut self, checkpoints: Vec<(u64, [u8; 32])>) -> AdelResult<()> {
+        for &(height, hash) in &checkpoints {
+            if let Some(stored) = self.get_block_by_height(height)? {
+                if stored.hash() != hash {
+                    return Err(AdelError::Storage(format!(
+                        "the stored chain contradicts the checkpoint at height {height}; \
+                         delete the database and resync"
+                    )));
+                }
+            }
+        }
+        self.checkpoints = checkpoints.into_iter().collect();
+        Ok(())
     }
 
     // ── Genesis ───────────────────────────────────────────────────────────────
@@ -274,6 +303,9 @@ impl ChainDB {
                 got: block.header.height,
             }
             .into());
+        }
+        if self.checkpoints.get(&height).is_some_and(|&required| required != hash) {
+            return Err(ValidationError::Malformed("block contradicts a checkpoint").into());
         }
         let tip_height = self.get_chain_height();
         if height.saturating_add(MAX_REORG_DEPTH) <= tip_height {
@@ -395,6 +427,7 @@ impl ChainDB {
         batch.put_cf(&self.cf(CF_METADATA), META_KEY_TOTAL_SUPPLY, supply.to_le_bytes());
         self.commit(batch)?;
 
+        self.max_reorg_depth.fetch_max(disconnected.len() as u64, Ordering::Relaxed);
         if !disconnected.is_empty() {
             info!(
                 fork_height,

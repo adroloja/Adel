@@ -80,6 +80,10 @@ enum Commands {
         /// Coinbase reward address (bech32m)
         #[arg(long, default_value = "")]
         coinbase_address: String,
+
+        /// Mine in RandomX light mode (256 MiB instead of 2 GiB, much slower)
+        #[arg(long)]
+        light_mining: bool,
     },
 
     /// Print stats from a running node's RPC endpoint
@@ -199,7 +203,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Commands::Start {
             db_path, rpc_addr, listen_addr, peer, no_seeds,
-            mine, mine_threads, coinbase_address,
+            mine, mine_threads, coinbase_address, light_mining,
         } => {
             let default_db = PathBuf::from("./data/chaindb");
             let mut cfg = load_config(cli.config.as_deref(), db_path.as_ref().unwrap_or(&default_db))?;
@@ -221,6 +225,9 @@ async fn main() -> anyhow::Result<()> {
             }
             if mine {
                 cfg.mining.enabled = true;
+            }
+            if light_mining {
+                cfg.mining.light = true;
             }
             if mine_threads > 0 {
                 cfg.mining.threads = mine_threads;
@@ -250,7 +257,7 @@ async fn main() -> anyhow::Result<()> {
         }
 
         Commands::Genesis => {
-            let block = genesis::build_genesis([0u8; 20], cli.testnet);
+            let block = genesis::build_genesis([0u8; 20], cli.testnet)?;
             genesis::print_genesis_info(&block);
         }
 

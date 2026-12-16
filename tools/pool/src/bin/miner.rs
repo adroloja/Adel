@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use adel_consensus::pow::randomx::RandomXContext;
+use adel_consensus::pow::randomx::{prepare_fast_mode, RandomXContext};
 use adel_core::{Hash256, U256};
 use anyhow::{anyhow, Result};
 use clap::Parser;
@@ -28,6 +28,9 @@ struct Cli {
     /// Worker threads
     #[arg(long, default_value_t = 1)]
     threads: usize,
+    /// RandomX light mode (256 MiB instead of 2 GiB, much slower)
+    #[arg(long)]
+    light: bool,
     /// Stop after this many seconds (0 = run until killed)
     #[arg(long, default_value_t = 0)]
     max_secs: u64,
@@ -140,7 +143,8 @@ fn main() -> Result<()> {
     for t in 0..threads {
         let state = state.clone();
         let hashes = hashes.clone();
-        handles.push(std::thread::spawn(move || worker(t as u64, threads as u64, state, hashes)));
+        let fast = !cli.light;
+        handles.push(std::thread::spawn(move || worker(t as u64, threads as u64, fast, state, hashes)));
     }
 
     let started = Instant::now();
@@ -165,7 +169,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn worker(thread: u64, threads: u64, state: Arc<State>, hashes: Arc<AtomicU64>) {
+fn worker(thread: u64, threads: u64, fast: bool, state: Arc<State>, hashes: Arc<AtomicU64>) {
     let mut generation = 0;
     let mut work: Option<Work> = None;
     let mut vm: Option<(Hash256, RandomXContext)> = None;
@@ -186,7 +190,18 @@ fn worker(thread: u64, threads: u64, state: Arc<State>, hashes: Arc<AtomicU64>) 
                 continue;
             };
             if !matches!(&vm, Some((s, _)) if *s == w.seed) {
-                vm = Some((w.seed, RandomXContext::new_light(&w.seed)));
+                // Drop the old VM first: it holds the old 2 GiB dataset.
+                drop(vm.take());
+                let fast = fast
+                    && prepare_fast_mode(&w.seed)
+                        .map_err(|e| eprintln!("fast mode unavailable: {e}"))
+                        .is_ok();
+                let ctx = if fast {
+                    RandomXContext::new_fast(&w.seed)
+                } else {
+                    RandomXContext::new_light(&w.seed)
+                };
+                vm = Some((w.seed, ctx));
             }
         }
         let (w, (_, ctx)) = match (&work, &vm) {

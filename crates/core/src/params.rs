@@ -75,20 +75,15 @@ pub const FEE_BURN_PERCENT: u64 = 30;
 /// Target block interval in milliseconds (30 seconds).
 pub const TARGET_BLOCK_TIME_MS: u64 = 30_000;
 
-/// Difficulty re-targets every N blocks (144 blocks × 30 s ≈ 72 minutes).
-/// Shorter than Bitcoin's 2016-block window so the network self-corrects
-/// quickly during the bootstrap phase when hashrate is volatile.
-pub const DIFFICULTY_ADJUSTMENT_INTERVAL: u64 = 144;
-
-/// Maximum factor by which the target may change in one adjustment
-/// (the measured window time is clamped to `[expected / 4, expected × 4]`).
-pub const DIFF_MAX_ADJUST_FACTOR: u64 = 4;
+/// Blocks the difficulty adjustment looks back over (30 minutes).
+pub const DIFFICULTY_WINDOW: u64 = 60;
 
 /// Number of previous blocks whose median timestamp a new block must exceed.
 pub const MEDIAN_TIME_SPAN: u64 = 11;
 
-/// A block timestamp may be at most this far ahead of the local clock (10 min).
-pub const MAX_FUTURE_BLOCK_TIME_MS: u64 = 10 * 60 * 1_000;
+/// A block timestamp may be at most this far ahead of the local clock (2 min).
+/// Kept short: the per-block difficulty adjustment trusts these timestamps.
+pub const MAX_FUTURE_BLOCK_TIME_MS: u64 = 2 * 60 * 1_000;
 
 // ── Block limits ─────────────────────────────────────────────────────────────
 
@@ -101,6 +96,13 @@ pub const MAX_TX_SIZE: usize = 100 * 1024;
 
 /// Maximum length of the free-form coinbase message.
 pub const MAX_COINBASE_MESSAGE: usize = 100;
+
+/// Blocks every node requires at a given height, as `(height, block hash hex)`.
+/// Each release adds a recent one while hashrate is low: a majority attacker
+/// cannot then feed new nodes a different history.  Meant to be dropped once
+/// the network can defend itself.
+pub const CHECKPOINTS_MAINNET: &[(u64, &str)] = &[];
+pub const CHECKPOINTS_TESTNET: &[(u64, &str)] = &[];
 
 /// Deepest reorganisation a node will follow.
 pub const MAX_REORG_DEPTH: u64 = 100;
@@ -241,28 +243,21 @@ pub fn should_transition_to_pos(height: u64) -> bool {
     height >= EMISSION_END_HEIGHT
 }
 
-/// Expected total window time for one difficulty adjustment interval (ms).
-#[must_use]
-#[inline]
-pub fn expected_adjustment_window_ms() -> u64 {
-    DIFFICULTY_ADJUSTMENT_INTERVAL * TARGET_BLOCK_TIME_MS
-}
-
 /// Genesis difficulty in bits: ~2^15 = 32,768 RandomX hashes per block.
 ///
 /// Calibrated 2026-12-10 with `cargo run --release -p adel-consensus
 /// --example hashrate`: RandomX light mode measured ~63 H/s per thread and
 /// ~1,200 H/s on a 24-thread desktop CPU, so one such machine finds a block
 /// every ~27 s at genesis.  An 8-thread laptop (~400 H/s) takes ~80 s; the
-/// retarget (×4 per 144 blocks) converges within a few hours either way.
+/// per-block retarget converges within an hour either way.
 pub const GENESIS_DIFFICULTY_BITS: u32 = 15;
 
 /// Genesis difficulty target for RandomX **light mode**.
 ///
 /// Value: `U256::MAX >> GENESIS_DIFFICULTY_BITS` — ~2^GENESIS_DIFFICULTY_BITS
 /// hashes per block on average.  See [`GENESIS_DIFFICULTY_BITS`] for the
-/// calibration.  The target re-adjusts every
-/// [`DIFFICULTY_ADJUSTMENT_INTERVAL`] blocks to keep 30 s blocks.
+/// calibration.  The target re-adjusts on every block (see
+/// [`DIFFICULTY_WINDOW`]) to keep 30 s blocks.
 pub fn genesis_difficulty_target() -> U256 {
     U256::MAX >> GENESIS_DIFFICULTY_BITS
 }
@@ -343,11 +338,6 @@ mod tests {
         assert!(!should_transition_to_pos(EMISSION_END_HEIGHT - 1));
         assert!(should_transition_to_pos(EMISSION_END_HEIGHT));
         assert!(should_transition_to_pos(EMISSION_END_HEIGHT + 1));
-    }
-
-    #[test]
-    fn expected_window_ms() {
-        assert_eq!(expected_adjustment_window_ms(), 144 * 30_000);
     }
 
     #[test]

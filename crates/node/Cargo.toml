@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 adel-core      = { workspace = true }
+sysinfo        = { version = "0.33", default-features = false, features = ["system"] }
 adel-crypto    = { workspace = true }
 adel-consensus = { workspace = true }
 adel-network   = { workspace = true }

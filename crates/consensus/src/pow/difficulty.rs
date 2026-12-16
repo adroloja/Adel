@@ -1,90 +1,59 @@
-//! Difficulty adjustment algorithm.
+//! Difficulty adjustment: LWMA (linearly weighted moving average), per block.
 //!
-//! Re-targets every `DIFFICULTY_ADJUSTMENT_INTERVAL` (144) blocks so that the
-//! average block time stays at `TARGET_BLOCK_TIME_MS` (30,000 ms):
+//! `next = average_target × Σ(i × solvetime_i) / (T × n(n+1)/2)`
 //!
-//! `new_target = old_target / expected_time × clamp(actual_time, expected/4, expected×4)`
+//! over the last `n ≤ DIFFICULTY_WINDOW` blocks, the newest weighted most.
+//! Retargeting every block matters for a small chain: when rented hashrate
+//! arrives and leaves, difficulty follows within minutes instead of the chain
+//! stalling until the next 144-block boundary.
 //!
 //! Integer-only arithmetic: every node must compute exactly the same target.
-//! The result is capped at [`pow_limit`] and never reaches zero.
+//! The result is capped at [`pow_limit`] and never reaches zero.  (A chain whose
+//! genesis is already easier than that, as in tests, is capped at its own level.)
 
 use adel_core::{
-    params::{
-        pow_limit, DIFFICULTY_ADJUSTMENT_INTERVAL, DIFF_MAX_ADJUST_FACTOR, TARGET_BLOCK_TIME_MS,
-    },
+    params::{pow_limit, DIFFICULTY_WINDOW, TARGET_BLOCK_TIME_MS},
     U256,
 };
 
-/// Expected duration of one adjustment window in milliseconds.
-fn expected_window_ms() -> u64 {
-    DIFFICULTY_ADJUSTMENT_INTERVAL * TARGET_BLOCK_TIME_MS
+/// A single solve time counts as at most this many target block times, so one
+/// long gap or a forged timestamp cannot collapse the difficulty.
+const MAX_SOLVETIME_FACTOR: u64 = 6;
+
+/// The window's weighted time counts as at least 1/this of the ideal, which
+/// bounds how much harder one retarget can make the chain.
+const MIN_WINDOW_FACTOR: u64 = 10;
+
+/// Heights of the blocks needed to retarget block `height`: up to
+/// `DIFFICULTY_WINDOW + 1` ancestors.  Genesis is never used: its timestamp is
+/// fixed long before the network actually launches.
+pub fn window(height: u64) -> std::ops::Range<u64> {
+    height.saturating_sub(DIFFICULTY_WINDOW + 1).max(1)..height
 }
 
-/// Compute the next difficulty target.
-///
-/// # Parameters
-/// - `current_target`: the target that applied over the last window.
-/// - `window_start_ts`: timestamp (ms) of the first block in the window.
-/// - `window_end_ts`  : timestamp (ms) of the last block in the window.
-pub fn next_target(current_target: U256, window_start_ts: u64, window_end_ts: u64) -> U256 {
-    let expected = expected_window_ms();
-    let actual = window_end_ts
-        .saturating_sub(window_start_ts)
-        .clamp(expected / DIFF_MAX_ADJUST_FACTOR, expected * DIFF_MAX_ADJUST_FACTOR);
+/// Target of the block that follows `blocks`, given as `(timestamp_ms, target)`
+/// oldest first.  `None` with fewer than two blocks: there is no solve time yet.
+pub fn next_target(blocks: &[(u64, U256)]) -> Option<U256> {
+    let n = blocks.len().checked_sub(1).filter(|&n| n > 0)? as u64;
+    let ideal = TARGET_BLOCK_TIME_MS * n * (n + 1) / 2;
 
-    // Divide first: targets are ≥ 2^200 in practice, so the precision lost
-    // (< 2^-170 relative) is irrelevant, and the multiply cannot overflow.
-    let scaled = (current_target / U256::from(expected)).saturating_mul(U256::from(actual));
-
-    scaled.min(pow_limit()).max(U256::one())
-}
-
-/// Returns true if this height triggers a difficulty adjustment.
-pub fn is_adjustment_height(height: u64) -> bool {
-    height > 0 && height % DIFFICULTY_ADJUSTMENT_INTERVAL == 0
-}
-
-/// Heights `(first, last)` of the timestamp window used when re-targeting at
-/// adjustment height `height`.
-///
-/// `last` is the parent block; `first` is `DIFFICULTY_ADJUSTMENT_INTERVAL`
-/// blocks earlier.  Genesis is never used: its timestamp is fixed long before
-/// the network actually launches, so the first window starts at block 1.
-pub fn adjustment_window(height: u64) -> (u64, u64) {
-    debug_assert!(is_adjustment_height(height));
-    (height.saturating_sub(DIFFICULTY_ADJUSTMENT_INTERVAL + 1).max(1), height - 1)
-}
-
-/// A stateful adjuster that remembers the window timestamps.
-#[derive(Debug)]
-pub struct DifficultyAdjuster {
-    /// Difficulty target currently in effect (U256 big-endian: lower = harder).
-    pub current_target: U256,
-    /// Timestamp of the first block in the current window.
-    pub window_start_ts: u64,
-}
-
-impl DifficultyAdjuster {
-    /// Easiest target ever allowed.
-    pub fn max_target() -> U256 {
-        pow_limit()
+    let mut previous = blocks[0].0;
+    let mut weighted = 0u64;
+    let mut average = U256::zero();
+    for (weight, &(timestamp, target)) in (1u64..).zip(&blocks[1..]) {
+        // Out-of-order timestamps count as 1 ms; the time is not counted twice.
+        let timestamp = timestamp.max(previous.saturating_add(1));
+        let solvetime = (timestamp - previous).min(MAX_SOLVETIME_FACTOR * TARGET_BLOCK_TIME_MS);
+        previous = timestamp;
+        weighted += weight * solvetime;
+        average = average.saturating_add(target / U256::from(n));
     }
+    let weighted = weighted.max(ideal / MIN_WINDOW_FACTOR);
 
-    pub fn new(initial_target: U256, genesis_ts: u64) -> Self {
-        DifficultyAdjuster { current_target: initial_target, window_start_ts: genesis_ts }
-    }
-
-    /// Call after each block. Returns a new target only at adjustment heights.
-    pub fn update(&mut self, height: u64, block_ts: u64) -> Option<U256> {
-        if is_adjustment_height(height) {
-            let new_target =
-                next_target(self.current_target, self.window_start_ts, block_ts);
-            self.current_target = new_target;
-            self.window_start_ts = block_ts;
-            return Some(new_target);
-        }
-        None
-    }
+    // Divide first: real targets are ≥ 2^200, so the precision lost is
+    // irrelevant, and the multiply cannot overflow.
+    let next = (average / U256::from(ideal)).saturating_mul(U256::from(weighted));
+    Some(next.min(pow_limit().max(average)).max(U256::one()))
 }
 
 #[cfg(test)]
@@ -92,71 +61,73 @@ mod tests {
     use super::*;
     use adel_core::params::genesis_difficulty_target;
 
-    fn expected() -> u64 {
-        expected_window_ms()
+    const T: u64 = TARGET_BLOCK_TIME_MS;
+
+    /// `count` blocks `spacing` ms apart, all at `target`.
+    fn chain(count: u64, spacing: u64, target: U256) -> Vec<(u64, U256)> {
+        (0..count).map(|i| (1_000_000 + i * spacing, target)).collect()
+    }
+
+    fn close(a: U256, b: U256) -> bool {
+        a.max(b) - a.min(b) < b / 1_000
     }
 
     #[test]
     fn on_time_keeps_target() {
         let t = genesis_difficulty_target();
-        let new = next_target(t, 0, expected());
-        // Divide-then-multiply loses at most `expected` units.
-        assert!(t - new < U256::from(expected()));
+        for count in [2, 3, DIFFICULTY_WINDOW + 1] {
+            assert!(close(next_target(&chain(count, T, t)).unwrap(), t));
+        }
     }
 
     #[test]
-    fn too_fast_increases_difficulty() {
+    fn fast_blocks_raise_difficulty_and_slow_ones_lower_it() {
         let t = genesis_difficulty_target();
-        let new = next_target(t, 0, expected() / 2);
-        assert!(new < t);
-        // Roughly halved.
-        assert!(new > t / 2 - U256::from(expected()) && new <= t / 2);
+        assert!(close(next_target(&chain(61, T / 2, t)).unwrap(), t / 2));
+        assert!(close(next_target(&chain(61, T * 2, t)).unwrap(), t * 2));
     }
 
     #[test]
-    fn too_slow_decreases_difficulty() {
+    fn one_block_change_is_bounded() {
         let t = genesis_difficulty_target();
-        let new = next_target(t, 0, expected() * 2);
-        assert!(new > t);
+        // Instant blocks, or time going backwards: at most 10x harder.
+        assert!(close(next_target(&chain(61, 0, t)).unwrap(), t / 10));
+        let mut backwards = chain(61, T, t);
+        backwards.reverse();
+        assert!(next_target(&backwards).unwrap() >= t / 11);
+        // A week-long gap: at most 6x easier.
+        assert!(close(next_target(&chain(61, T * 10_000, t)).unwrap(), t * 6));
     }
 
     #[test]
-    fn adjustment_is_clamped_to_factor_4() {
+    fn recent_blocks_weigh_more() {
         let t = genesis_difficulty_target();
-        // Instant window (or timestamps going backwards) → at most 4× harder.
-        let harder = next_target(t, 1_000, 1_000);
-        assert!(harder >= t / 4 - U256::from(expected()));
-        let backwards = next_target(t, 5_000, 1_000);
-        assert_eq!(harder, backwards);
-        // Huge gap → at most 4× easier.
-        let easier = next_target(t, 0, expected() * 1_000);
-        assert!(easier <= t * 4);
+        let spaced = |first: u64, second: u64| {
+            let mut ts = 0;
+            (0..61u64)
+                .map(|i| {
+                    ts += if i <= 30 { first } else { second };
+                    (ts, t)
+                })
+                .collect::<Vec<_>>()
+        };
+        let speeding_up = next_target(&spaced(2 * T, T / 2)).unwrap();
+        let slowing_down = next_target(&spaced(T / 2, 2 * T)).unwrap();
+        assert!(speeding_up < slowing_down);
     }
 
     #[test]
-    fn never_exceeds_pow_limit() {
-        let new = next_target(pow_limit(), 0, expected() * 4);
-        assert_eq!(new, pow_limit());
-    }
-
-    #[test]
-    fn never_reaches_zero() {
-        let new = next_target(U256::one(), 0, 0);
-        assert_eq!(new, U256::one());
-    }
-
-    #[test]
-    fn adjustment_height_detection() {
-        assert!(!is_adjustment_height(0));
-        assert!(!is_adjustment_height(143));
-        assert!(is_adjustment_height(144));
-        assert!(!is_adjustment_height(145));
-        assert!(is_adjustment_height(288));
+    fn stays_within_bounds() {
+        assert_eq!(next_target(&chain(61, T * 6, pow_limit())), Some(pow_limit()));
+        assert_eq!(next_target(&chain(61, 0, U256::one())), Some(U256::one()));
+        assert_eq!(next_target(&chain(1, T, pow_limit())), None);
+        assert_eq!(next_target(&[]), None);
     }
 
     #[test]
     fn window_bounds() {
-        assert_eq!(adjustment_window(144), (1, 143));
-        assert_eq!(adjustment_window(288), (143, 287));
+        assert_eq!(window(1), 1..1);
+        assert_eq!(window(3), 1..3);
+        assert_eq!(window(1_000), 939..1_000);
     }
 }

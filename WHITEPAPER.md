@@ -227,33 +227,17 @@ Coinbase maturity    : 20 confirmations
 
 ### 5.3 Difficulty Adjustment
 
-To maintain a consistent 30-second block time regardless of network hashrate, ADEL adjusts mining difficulty every **144 blocks** (~72 minutes):
+To keep a 30-second block time, ADEL adjusts difficulty on **every block** with a linearly weighted moving average (LWMA) of the last 60 blocks:
 
 ```
-actual_time   = timestamp[N-1] - timestamp[N-145]
-expected_time = 144 × 30,000 ms = 4,320,000 ms
-actual_time   = clamp(actual_time, expected_time / 4, expected_time × 4)
-new_target    = old_target / expected_time × actual_time     (integer math)
+over the last n ≤ 60 blocks (genesis excluded), oldest = 1 … newest = n:
+  solvetime_i = min(ts_i - ts_(i-1), 180,000 ms)        (at least 1 ms)
+  weighted    = max(Σ i × solvetime_i, ideal / 10)
+  ideal       = 30,000 ms × n(n+1)/2
+  new_target  = average_target × weighted / ideal       (integer math, capped at POW_LIMIT)
 ```
 
-The target is a consensus rule: every node derives it from chain history and rejects blocks that declare any other value. Block timestamps must exceed the median of the previous 11 blocks and may be at most 10 minutes ahead of local time, which bounds timestamp manipulation of the adjustment.
-
-The ×4 / ×0.25 clamp prevents extreme oscillations during periods of rapid hashrate changes — important during the network's bootstrap phase.
-
-### 5.4 Block Reward Schedule
-
-```
-Blocks 0         – 2,102,399 :  4.31253168 ADEL   (years 0–2)
-Blocks 2,102,400 – 4,204,799 :  2.15626584 ADEL   (years 2–4)
-Blocks 4,204,800 – 6,307,199 :  1.07813292 ADEL   (years 4–6)
-Blocks 6,307,200 – 8,409,599 :  0.53906646 ADEL   (years 6–8)
-Block  8,409,599             :  + 0.11744 ADEL rounding bonus
-Blocks 8,409,600 →           :  0 ADEL (17,000,000 ADEL fully emitted)
-```
-
-Formula: `reward(h) = 431,253,168 >> (h / 2,102,400)` satoshis for `h < 8,409,600`, else 0
-
-At one block every 30 seconds (2,880 blocks/day), each halving era lasts exactly **730 days (~2 years)**. Emission is split into **4 eras** and ends after **~8 years** — long enough for broad, fair CPU-mined distribution, short enough that the network reaches its final, fixed supply and its PoS phase within a predictable horizon. The initial reward is chosen so that total emission is exactly 17,000,000 ADEL; a 0.11744 ADEL rounding remainder is paid in the last emission block.
+Retargeting on every block matters for a young chain: when rented hashrate arrives and leaves, difficulty follows within minutes instead of the chain stalling. The target is a consensus rule: every node derives it from chain history and rejects blocks that declare any other value. Block timestamps must exceed the median of the previous 11 blocks and may be at most 2 minutes ahead of local time, which bounds timestamp manipulation.
 
 ---
 
@@ -585,7 +569,7 @@ An attacker who obtains old validator private keys could attempt to rewrite hist
 - [x] JSON-RPC 2.0 API
 - [x] CLI wallet (key generation, send, balance)
 - [x] Mainnet bootstrap node live
-- [x] Difficulty adjustment (every 144 blocks)
+- [x] Difficulty adjustment (every block, LWMA)
 - [x] Binaries for Linux, Windows, macOS, Raspberry Pi
 
 ### Phase 2 — Ecosystem Growth
@@ -645,7 +629,7 @@ EMISSION_ERAS             : 4
 EMISSION_END_HEIGHT       : 8,409,600 blocks (~8 years)
 FINAL_BLOCK_BONUS         : 11,744,000 satoshis
 TARGET_BLOCK_TIME_MS      : 30,000 ms
-DIFFICULTY_ADJUSTMENT_INTERVAL : 144 blocks
+DIFFICULTY_WINDOW          : 60 blocks (retarget every block)
 DIFF_RATIO_MIN            : 0.25
 DIFF_RATIO_MAX            : 4.0
 MAX_BLOCK_SIZE            : 2,097,152 bytes (2 MiB)

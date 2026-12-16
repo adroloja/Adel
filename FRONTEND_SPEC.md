@@ -31,7 +31,7 @@
 | Unit | 1 ADEL = 100,000,000 satoshis |
 | Block time | 30 seconds |
 | Block reward | 4.31253168 ADEL (halves every 2,102,400 blocks ≈ 2 years; ends at block 8,409,600 ≈ 8 years) |
-| Difficulty adjustment | Every 144 blocks (~72 min) |
+| Difficulty adjustment | Every block (LWMA, 60 blocks) |
 | BFT finality | Every 5 blocks (~2.5 min) |
 | Consensus Phase 1 | PoW (RandomX) |
 | Consensus Phase 2 | PoS (after block 8,409,600, all 17M ADEL mined) |

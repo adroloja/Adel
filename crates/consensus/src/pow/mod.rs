@@ -24,7 +24,7 @@ use adel_core::{
     Hash256, U256,
 };
 
-use difficulty::{adjustment_window, is_adjustment_height, next_target};
+use difficulty::next_target;
 
 /// Read-only access to the headers of the active chain.
 ///
@@ -62,12 +62,13 @@ pub fn expected_target<V: ChainView + ?Sized>(view: &V, height: u64) -> AdelResu
         return Ok(genesis_difficulty_target());
     }
     let parent = view.header_at(height - 1).ok_or_else(|| missing(height - 1))?;
-    if !is_adjustment_height(height) {
-        return Ok(parent.difficulty_target);
+    let mut blocks = Vec::new();
+    for h in difficulty::window(height) {
+        let header = view.header_at(h).ok_or_else(|| missing(h))?;
+        blocks.push((header.timestamp, header.difficulty_target));
     }
-    let (first_h, _) = adjustment_window(height);
-    let first = view.header_at(first_h).ok_or_else(|| missing(first_h))?;
-    Ok(next_target(parent.difficulty_target, first.timestamp, parent.timestamp))
+    // Block 2 has no solve time to look at yet: it keeps the parent's target.
+    Ok(next_target(&blocks).unwrap_or(parent.difficulty_target))
 }
 
 /// Median timestamp (ms) of the up-to-11 blocks preceding `height`.
@@ -211,7 +212,7 @@ pub fn validate_pow_block<V: ChainView + ?Sized>(
 mod tests {
     use super::*;
     use crate::pow::miner::{mine_block, MinerConfig};
-    use adel_core::{params::{DIFFICULTY_ADJUSTMENT_INTERVAL, TARGET_BLOCK_TIME_MS}, ConsensusPhase};
+    use adel_core::{params::{DIFFICULTY_WINDOW, TARGET_BLOCK_TIME_MS}, ConsensusPhase};
     use tokio::sync::watch;
 
     /// Easy target so RandomX tests solve in a handful of hashes.
@@ -248,7 +249,7 @@ mod tests {
             phase: ConsensusPhase::ProofOfWork,
         };
         let (_tx, rx) = watch::channel(false);
-        let cfg = MinerConfig { num_threads: 1, key_block_hash: p.seed_hash };
+        let cfg = MinerConfig { num_threads: 1, key_block_hash: p.seed_hash, fast: false };
         mine_block(&mut h, &cfg, &rx).expect("solution");
         h
     }
@@ -347,46 +348,36 @@ mod tests {
         chain
     }
 
-    #[test]
-    fn target_constant_within_window() {
-        let chain = synthetic_chain(DIFFICULTY_ADJUSTMENT_INTERVAL, 1_000);
-        for h in &chain {
-            assert_eq!(h.difficulty_target, genesis_difficulty_target());
-        }
+    /// Target of the block that would follow `chain`.
+    fn next_of(chain: &Vec<BlockHeader>) -> U256 {
+        expected_target(chain, chain.len() as u64).unwrap()
     }
 
     #[test]
-    fn fast_blocks_raise_difficulty_at_retarget() {
-        // Blocks every 10 s instead of 30 s → target must shrink.
-        let chain = synthetic_chain(DIFFICULTY_ADJUSTMENT_INTERVAL + 1, 10_000);
-        let t = chain[DIFFICULTY_ADJUSTMENT_INTERVAL as usize].difficulty_target;
-        assert!(t < genesis_difficulty_target());
+    fn difficulty_follows_the_block_rate_on_every_block() {
+        let g = genesis_difficulty_target();
+        assert_eq!(next_of(&synthetic_chain(2, 1_000)), g);
+        // Three blocks of history are enough to react, no interval to wait for.
+        assert!(next_of(&synthetic_chain(4, TARGET_BLOCK_TIME_MS / 3)) < g / 2);
+        assert!(next_of(&synthetic_chain(4, TARGET_BLOCK_TIME_MS * 3)) > g);
+        let steady = next_of(&synthetic_chain(2 * DIFFICULTY_WINDOW, TARGET_BLOCK_TIME_MS));
+        assert!(steady <= g && steady > g / 100 * 99);
     }
 
     #[test]
-    fn slow_blocks_lower_difficulty_at_retarget() {
-        let chain = synthetic_chain(DIFFICULTY_ADJUSTMENT_INTERVAL + 1, 3 * TARGET_BLOCK_TIME_MS);
-        let t = chain[DIFFICULTY_ADJUSTMENT_INTERVAL as usize].difficulty_target;
-        assert!(t > genesis_difficulty_target());
-    }
-
-    #[test]
-    fn stale_genesis_timestamp_does_not_skew_first_retarget() {
+    fn stale_genesis_timestamp_does_not_skew_retargets() {
         // Genesis fixed a year before launch; blocks then arrive on schedule.
         let mut chain = vec![genesis(genesis_difficulty_target())];
         chain[0].timestamp = T0 - 365 * 86_400_000;
-        for h in 1..=DIFFICULTY_ADJUSTMENT_INTERVAL {
-            let target = expected_target(&chain, h).unwrap();
-            let mut hdr = genesis(target);
+        for h in 1..=10 {
+            let mut hdr = genesis(expected_target(&chain, h).unwrap());
             hdr.height = h;
-            hdr.prev_hash = chain[h as usize - 1].hash();
             hdr.timestamp = T0 + h * TARGET_BLOCK_TIME_MS;
             chain.push(hdr);
         }
-        let t = chain[DIFFICULTY_ADJUSTMENT_INTERVAL as usize].difficulty_target;
         let g = genesis_difficulty_target();
-        // Within ~2 % of genesis, not 4× easier.
-        assert!(t <= g && t > g / 100 * 97, "target drifted: {t} vs {g}");
+        let t = chain[10].difficulty_target;
+        assert!(t <= g && t > g / 100 * 99, "target drifted: {t} vs {g}");
     }
 
     #[test]

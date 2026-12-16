@@ -38,6 +38,11 @@ fn main() {
         phase: ConsensusPhase::ProofOfWork,
     };
 
+    // `ADEL_FAST=1` measures fast mode (2 GiB).
+    let fast = std::env::var("ADEL_FAST").is_ok_and(|v| v == "1");
+    if fast {
+        adel_consensus::pow::randomx::prepare_fast_mode(&seed).expect("dataset");
+    }
     let (stop_tx, stop_rx) = watch::channel(false);
     let before = adel_consensus::pow::miner::total_hashes();
     let start = std::time::Instant::now();
@@ -48,7 +53,7 @@ fn main() {
         std::thread::sleep(Duration::from_secs(5));
     });
 
-    let cfg = MinerConfig { num_threads: threads, key_block_hash: seed };
+    let cfg = MinerConfig { num_threads: threads, key_block_hash: seed, fast };
     let _ = mine_block_parallel(&header, &cfg, &stop_rx);
     let elapsed = start.elapsed().as_secs_f64();
     let total = adel_consensus::pow::miner::total_hashes() - before;

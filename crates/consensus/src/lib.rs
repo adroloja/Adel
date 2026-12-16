@@ -25,7 +25,6 @@ pub use pos::staking::{
 
 // ── PoW ───────────────────────────────────────────────────────────────────────
 
-pub use pow::difficulty::DifficultyAdjuster;
 pub use pow::miner::{
     mine_block, mine_block_async, mine_block_parallel, MineResult, MinerConfig, MiningMetrics,
 };

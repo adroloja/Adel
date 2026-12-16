@@ -47,7 +47,7 @@ struct Topics {
 
 impl Topics {
     fn new(chain_id: u32) -> Self {
-        let topic = |kind| IdentTopic::new(format!("/adel/{chain_id:08x}/{kind}/2"));
+        let topic = |kind| IdentTopic::new(format!("/adel/{chain_id:08x}/{kind}/3"));
         Topics { blocks: topic("blocks"), txs: topic("txs"), bft: topic("bft") }
     }
 }
@@ -295,7 +295,7 @@ fn build_swarm(
 
     // Identify
     let identify = identify::Behaviour::new(
-        identify::Config::new(format!("/adel/{:08x}/id/2", config.chain_id), keypair.public()),
+        identify::Config::new(format!("/adel/{:08x}/id/3", config.chain_id), keypair.public()),
     );
 
     // Ping
@@ -304,7 +304,7 @@ fn build_swarm(
     // Request-response (sync)
     let request_response = request_response::Behaviour::<BincodeSyncCodec>::new(
         [(
-            libp2p::StreamProtocol::try_from_owned(format!("/adel/{:08x}/sync/2", config.chain_id))?,
+            libp2p::StreamProtocol::try_from_owned(format!("/adel/{:08x}/sync/3", config.chain_id))?,
             request_response::ProtocolSupport::Full,
         )],
         request_response::Config::default(),

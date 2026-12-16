@@ -25,7 +25,7 @@ EMISSION_ERAS             : 4
 EMISSION_END_HEIGHT       : 8,409,600 (~8 years)
 FINAL_BLOCK_BONUS         : 0.11744 ADEL (11,744,000 satoshis) on block 8,409,599
 TARGET_BLOCK_TIME         : 30 seconds
-DIFFICULTY_ADJUSTMENT     : every 144 blocks (~72 minutes)
+DIFFICULTY_ADJUSTMENT     : every block (LWMA over 60 blocks)
 DIFF_RATIO_MIN            : 0.25 (max 4x easier per window)
 DIFF_RATIO_MAX            : 4.0  (max 4x harder per window)
 MAX_BLOCK_SIZE            : 2 MiB (2,097,152 bytes)
@@ -230,8 +230,9 @@ RandomX is a CPU-optimized PoW algorithm. It resists ASICs and GPUs through:
 - Intensive L3 cache usage (256 MiB dataset, 2 MiB scratchpad)
 - IEEE 754 floating-point operations
 
-ADEL runs RandomX in **light mode** (256 MiB cache, no 2 GiB dataset) for both
-mining and verification, so low-memory devices can take part.
+Verification uses RandomX **light mode** (256 MiB cache), so any device can run a
+node. Miners use **fast mode** (2 GiB dataset) when at least 3 GiB of memory are
+free, and light mode otherwise (`--light-mining` forces it). Both give the same hashes.
 
 **Mining loop:**
 ```
@@ -248,17 +249,17 @@ The block **id** is still `BLAKE3(header)`; RandomX is only the work function.
 1. Structure: size, single coinbase, coinbase ≤ reward + fees, merkle root.
 2. `prev_hash` = hash of block `h-1`.
 3. `difficulty_target` == target derived from chain history (never trusted from the block).
-4. `timestamp` > median of the previous 11 blocks and ≤ local time + 10 min.
+4. `timestamp` > median of the previous 11 blocks and ≤ local time + 2 min.
+6. The block matches the checkpoint for its height, if there is one.
 5. RandomX PoW hash ≤ target.
 
 **Difficulty adjustment** (integer arithmetic, deterministic):
 ```
-At every height h with h % 144 == 0:
-  window      = blocks max(1, h-145) .. h-1        # genesis timestamp never used
-  actual_ms   = clamp(ts[last] - ts[first], expected/4, expected*4)
-  expected_ms = 144 * 30,000 ms = 4,320,000 ms
-  new_target  = min(old_target / expected_ms * actual_ms, POW_LIMIT)
-Otherwise: target(h) = target(h-1)
+over the last n ≤ 60 blocks (genesis excluded), oldest = 1 … newest = n:
+  solvetime_i = min(ts_i - ts_(i-1), 180,000 ms)        (at least 1 ms)
+  weighted    = max(Σ i × solvetime_i, ideal / 10)
+  ideal       = 30,000 ms × n(n+1)/2
+  new_target  = average_target × weighted / ideal       (integer math, capped at POW_LIMIT)
 ```
 
 Genesis difficulty: `U256::MAX >> 15` (~32,768 RandomX hashes per block). Calibrated
@@ -418,7 +419,7 @@ adel/
 │   ├── adel-consensus/             # Consensus logic
 │   │   └── src/
 │   │       ├── pow/
-│   │       │   ├── difficulty.rs  # Difficulty adjustment (every 144 blocks)
+│   │       │   ├── difficulty.rs  # Difficulty adjustment (LWMA, every block)
 │   │       │   ├── miner.rs       # Mining loop
 │   │       │   └── verify.rs      # PoW verification
 │   │       ├── pos/
@@ -465,7 +466,7 @@ adel/
 | Language | Rust (edition 2021, MSRV 1.82+) |
 | Signatures | `fips204` — ML-DSA-65 |
 | Hashing | `blake3` |
-| PoW | RandomX light mode (`randomx-rs`, built by default; needs cmake + C++ compiler) |
+| PoW | RandomX: verify in light mode, mine in fast mode (`randomx-rs`; needs cmake + C++ compiler) |
 | Storage | `rocksdb` |
 | Networking | `libp2p` (TCP, Kademlia, GossipSub, Noise) |
 | Async runtime | `tokio` |

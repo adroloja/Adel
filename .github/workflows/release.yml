@@ -166,6 +166,9 @@ jobs:
 
             Testnet: coins have no value. Download, unpack, follow `README.txt` inside.
 
+            **0.5.0 restarts the testnet** (new difficulty rule). Update every node and delete its
+            `data` folder. Older versions can no longer connect.
+
             | Platform | File |
             |---|---|
             | Windows x64 | `adel-windows-x64.zip` |

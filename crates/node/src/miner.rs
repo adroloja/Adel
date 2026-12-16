@@ -76,6 +76,7 @@ pub fn spawn_miner(
     mempool:         Arc<Mempool>,
     coinbase_hash:   [u8; 20],
     num_threads:     usize,
+    fast:            bool,
     mut tip_rx:      watch::Receiver<ChainTip>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> mpsc::Receiver<MinedBlock> {
@@ -150,6 +151,7 @@ pub fn spawn_miner(
             let config = MinerConfig {
                 num_threads: num_threads.clamp(1, 64),
                 key_block_hash: tip.seed_hash,
+                fast,
             };
 
             // ── 5. Mine (cancellable) ────────────────────────────────────────

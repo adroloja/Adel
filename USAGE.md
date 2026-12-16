@@ -276,8 +276,8 @@ Block 8,409,600   → 0 (emission complete: 17,000,000 ADEL)
 
 ### Difficulty
 
-- Adjusts every **144 blocks** (~72 minutes at 30s/block)
-- Max adjustment factor: ×4 up, ×0.25 down
+- Adjusts on **every block** (LWMA over the last 60 blocks)
+- For large payments wait **60 confirmations** (~30 minutes) while network hashrate is low
 - Target: one block every **30 seconds**
 - Genesis difficulty: `U256::MAX >> 15` (~32,768 RandomX light-mode hashes, ~30 s on a 24-thread desktop at ~1,200 H/s)
 - Every node recomputes the expected target from chain history; blocks declaring any other target are rejected
@@ -510,7 +510,7 @@ curl -s -X POST http://127.0.0.1:8332 \
 | Halving interval | 2,102,400 blocks (~2 years) |
 | Emission end | Block 8,409,600 (~8 years) |
 | Block time target | 30 seconds |
-| Difficulty adjustment | Every 144 blocks (~72 min) |
+| Difficulty adjustment | Every block (LWMA, 60 blocks) |
 | Max block size | 2 MiB |
 | Coinbase maturity | 20 confirmations |
 | Min tx fee | 1 satoshi |

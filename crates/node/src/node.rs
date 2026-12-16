@@ -75,7 +75,7 @@ impl Node {
 
         // ── 1. Storage ────────────────────────────────────────────────────────
         std::fs::create_dir_all(&cfg.storage.db_path)?;
-        let store = Arc::new(ChainStore::open(&cfg.storage.db_path, cfg.chain_id())?);
+        let mut store = ChainStore::open(&cfg.storage.db_path, cfg.chain_id())?;
 
         // ── 1b. Consensus build check ─────────────────────────────────────────
         if !RANDOMX_ENABLED {
@@ -87,8 +87,10 @@ impl Node {
         }
 
         // ── 2. Genesis block ──────────────────────────────────────────────────
-        let genesis = build_genesis([0u8; 20], cfg.testnet);
+        let genesis = build_genesis([0u8; 20], cfg.testnet)?;
         store.init_genesis(&genesis)?;
+        store.set_checkpoints(cfg.checkpoints()?)?;
+        let store = Arc::new(store);
         info!(height = store.get_chain_height(), genesis = %hex::encode(genesis.hash()), "chain ready");
 
         // ── 3. Mempool ────────────────────────────────────────────────────────
@@ -144,6 +146,7 @@ impl Node {
                 Arc::clone(&mempool),
                 coinbase_hash,
                 threads,
+                use_fast_mode(cfg.mining.light),
                 tip_rx.clone(),
                 shutdown_rx.clone(),
             );
@@ -280,7 +283,34 @@ impl Node {
     }
 }
 
+/// Free memory needed before mining picks RandomX fast mode by itself: the
+/// 2 GiB dataset plus room for the node.
+const FAST_MODE_MIN_AVAILABLE: u64 = 3 * 1024 * 1024 * 1024;
+
+fn use_fast_mode(light_requested: bool) -> bool {
+    if light_requested {
+        info!("mining in RandomX light mode, as configured");
+        return false;
+    }
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    let available = system.available_memory();
+    let fast = available >= FAST_MODE_MIN_AVAILABLE;
+    if fast {
+        info!("mining in RandomX fast mode (2 GiB); building the dataset takes a minute");
+    } else {
+        warn!(
+            available_mib = available / (1024 * 1024),
+            "not enough free memory for RandomX fast mode: mining in light mode, much slower"
+        );
+    }
+    fast
+}
+
 // ── Event handlers ────────────────────────────────────────────────────────────
+
+/// Replaced blocks from which a reorganisation is worth an alarm.
+const DEEP_REORG_BLOCKS: usize = 3;
 
 /// Bring the mempool, miner and peers up to date after the tip moved.  Every
 /// source of blocks ends up here.
@@ -293,6 +323,14 @@ fn apply_tip_change(
     tip_tx:    &watch::Sender<ChainTip>,
 ) {
     let height = store.get_chain_height();
+    // Honest competition rarely replaces more than a block or two.
+    if change.disconnected.len() >= DEEP_REORG_BLOCKS {
+        warn!(
+            depth = change.disconnected.len(),
+            height,
+            "DEEP REORGANISATION: possible majority attack; wait for more confirmations"
+        );
+    }
     // Transactions from abandoned blocks go back to the pool if still valid.
     let now = unix_now();
     for block in &change.disconnected {

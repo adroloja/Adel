@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use adel_consensus::pow::miner::{mine_block, MinerConfig};
 use adel_core::{
-    params::{block_reward, COINBASE_MATURITY},
+    params::{block_reward, COINBASE_MATURITY, TARGET_BLOCK_TIME_MS},
     transaction::{Transaction, TxInput, TxOutput, TxSignature},
 };
 use adel_crypto::{DilithiumPublicKey, KeyPair};
@@ -28,6 +28,8 @@ struct Chain {
     db: ChainDB,
     genesis: Block,
     miner: KeyPair,
+    /// Every header mined so far, to derive the target of any branch.
+    headers: std::cell::RefCell<HashMap<[u8; 32], BlockHeader>>,
 }
 
 fn test_genesis() -> Block {
@@ -47,7 +49,8 @@ fn chain() -> Chain {
     let db = ChainDB::open(dir.path(), CHAIN).unwrap();
     let genesis = test_genesis();
     db.init_genesis(&genesis).unwrap();
-    Chain { _dir: dir, db, genesis, miner: KeyPair::generate() }
+    let headers = HashMap::from([(genesis.hash(), genesis.header.clone())]).into();
+    Chain { _dir: dir, db, genesis, miner: KeyPair::generate(), headers }
 }
 
 impl Chain {
@@ -56,16 +59,23 @@ impl Chain {
         let height = parent.height() + 1;
         let mut all = vec![Transaction::coinbase(height as u32, coinbase_value, to)];
         all.extend(txs);
+        let mut ancestors = vec![parent.header.clone()];
+        while ancestors.last().unwrap().height > 0 {
+            let prev = ancestors.last().unwrap().prev_hash;
+            ancestors.push(self.headers.borrow()[&prev].clone());
+        }
+        ancestors.reverse();
         let mut header = BlockHeader::new_pow(
             parent.hash(),
             Block::merkle_root_of(&all),
-            parent.header.timestamp + 1_000,
+            parent.header.timestamp + TARGET_BLOCK_TIME_MS,
             height,
-            parent.header.difficulty_target,
+            adel_consensus::pow::expected_target(&ancestors, height).unwrap(),
         );
         let (_stop, rx) = tokio::sync::watch::channel(false);
-        let cfg = MinerConfig { num_threads: 1, key_block_hash: Hash256(self.genesis.hash()) };
+        let cfg = MinerConfig { num_threads: 1, key_block_hash: Hash256(self.genesis.hash()), fast: false };
         mine_block(&mut header, &cfg, &rx).expect("solution");
+        self.headers.borrow_mut().insert(header.hash(), header.clone());
         Block { header, transactions: all, validator_signatures: vec![] }
     }
 
@@ -290,4 +300,22 @@ fn address_index_returns_every_output_of_that_address_only() {
     }
     assert_eq!(c.db.get_utxos_for_address(&hash20(&c.miner)).unwrap().len(), 3);
     assert_eq!(c.db.get_utxos_for_address(&[9; 20]).unwrap().len(), 0);
+}
+
+#[test]
+fn a_checkpoint_shuts_out_a_heavier_history() {
+    let mut c = chain();
+    let ours = c.mine(&c.genesis, vec![]);
+    c.accept(&ours).unwrap();
+    c.db.set_checkpoints(vec![(1, ours.hash())]).unwrap();
+
+    // The attacker's branch is rejected at the checkpoint, however long it gets.
+    let theirs = c.mine_with(&c.genesis, vec![], block_reward(1), [2; 20]);
+    assert!(c.accept(&theirs).is_err());
+    let longer = c.mine(&theirs, vec![]);
+    assert!(matches!(c.accept(&longer), Err(AdelError::UnknownParent)));
+    assert_eq!(c.db.best_hash().unwrap().unwrap().0, ours.hash());
+
+    // A stored chain that contradicts a new checkpoint is reported.
+    assert!(c.db.set_checkpoints(vec![(1, theirs.hash())]).is_err());
 }

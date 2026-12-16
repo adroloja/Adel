@@ -79,6 +79,8 @@ pub struct MiningSection {
     /// Bech32m address that receives block rewards.
     /// Empty string defaults to the all-zero burn address.
     pub coinbase_address: String,
+    /// Mine in RandomX light mode even when there is memory for fast mode.
+    pub light: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +99,8 @@ pub struct RpcSection {
 pub struct ConsensusSection {
     /// Minimum stake (satoshis) required to register as a validator.
     pub min_validator_stake: u64,
+    /// Extra checkpoints, as "height:block hash", on top of the built-in ones.
+    pub checkpoints: Vec<String>,
 }
 
 // ── Default implementations ───────────────────────────────────────────────────
@@ -119,7 +123,12 @@ impl Default for StorageSection {
 
 impl Default for MiningSection {
     fn default() -> Self {
-        MiningSection { enabled: false, threads: 0, coinbase_address: String::new() }
+        MiningSection {
+            enabled: false,
+            threads: 0,
+            coinbase_address: String::new(),
+            light: false,
+        }
     }
 }
 
@@ -136,7 +145,7 @@ impl Default for RpcSection {
 impl Default for ConsensusSection {
     fn default() -> Self {
         use adel_core::params::MIN_STAKE;
-        ConsensusSection { min_validator_stake: MIN_STAKE }
+        ConsensusSection { min_validator_stake: MIN_STAKE, checkpoints: vec![] }
     }
 }
 
@@ -169,6 +178,18 @@ impl NodeConfig {
         }
     }
 
+    /// Built-in checkpoints of the selected network plus the configured ones.
+    pub fn checkpoints(&self) -> anyhow::Result<Vec<(u64, [u8; 32])>> {
+        use adel_core::params::{CHECKPOINTS_MAINNET, CHECKPOINTS_TESTNET};
+        let built_in = if self.testnet { CHECKPOINTS_TESTNET } else { CHECKPOINTS_MAINNET };
+        built_in
+            .iter()
+            .map(|(height, hash)| format!("{height}:{hash}"))
+            .chain(self.consensus.checkpoints.iter().cloned())
+            .map(|text| parse_checkpoint(&text))
+            .collect()
+    }
+
     /// Parse the coinbase address into a 20-byte hash.
     ///
     /// Accepts two formats:
@@ -183,6 +204,14 @@ impl NodeConfig {
         }
         parse_address(&self.mining.coinbase_address).context("invalid mining.coinbase_address")
     }
+}
+
+fn parse_checkpoint(text: &str) -> anyhow::Result<(u64, [u8; 32])> {
+    let bad = || format!("invalid checkpoint '{text}': expected height:hash (64 hex chars)");
+    let (height, hash) = text.split_once(':').with_context(bad)?;
+    let mut bytes = [0u8; 32];
+    hex::decode_to_slice(hash.trim(), &mut bytes).ok().with_context(bad)?;
+    Ok((height.trim().parse().ok().with_context(bad)?, bytes))
 }
 
 /// The 20-byte hash of a bech32m (or legacy base58check) address.

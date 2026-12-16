@@ -49,7 +49,7 @@ class Node:
                 "--rpc-addr", f"127.0.0.1:{self.rpc}",
                 "--listen-addr", f"127.0.0.1:{self.p2p}"]
         if mine:
-            args += ["--mine", "--mine-threads", str(max(1, (os.cpu_count() or 2) // 3)),
+            args += ["--mine", "--light-mining", "--mine-threads", str(max(1, (os.cpu_count() or 2) // 3)),
                      "--coinbase-address", MINERS[self.name][0]]
         if peer:
             args += ["--peer", f"/ip4/127.0.0.1/tcp/{peer.p2p}/p2p/{peer.peer_id}"]

@@ -96,6 +96,7 @@ async fn build(ctx: &NodeContext) -> Value {
         "phase": "PoW",
         "height": height,
         "best_hash": best_hash.to_string(),
+        "max_reorg_depth": ctx.store.max_reorg_depth(),
         "last_block": last_block,
         "supply": {
             "mined_sat": supply,

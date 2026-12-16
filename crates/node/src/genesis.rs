@@ -10,28 +10,33 @@ use adel_core::{
     transaction::{CoinbaseData, Transaction, TxFlags, TxInput, TxOutput},
 };
 
-/// Genesis timestamp of both networks: 2025-03-17 00:00:00 UTC in milliseconds.
-/// Mainnet must get its launch date (and a launch message) before it starts.
-pub const GENESIS_TIMESTAMP_MS: u64 = 1_742_169_600_000;
+/// Testnet genesis timestamp: 2026-12-16 00:00:00 UTC in milliseconds.
+pub const TESTNET_GENESIS_TIMESTAMP_MS: u64 = 1_797_379_200_000;
 
-/// Coinbase message embedded in the genesis transaction.
-pub const GENESIS_MESSAGE: &[u8] =
-    b"Adel Genesis Block - Post-Quantum Sound Money";
+/// The testnet genesis message.
+pub const TESTNET_GENESIS_MESSAGE: &[u8] = b"Adel Testnet Genesis 3";
 
-/// The testnet genesis differs, so the two chains share no block.
-pub const TESTNET_GENESIS_MESSAGE: &[u8] = b"Adel Testnet Genesis 2";
+/// Mainnet genesis `(timestamp_ms, coinbase message)`.  Set both at launch and
+/// not before: until then a mainnet node refuses to start, so nobody can mine a
+/// head start.  See `MAINNET.md`.
+pub const MAINNET_LAUNCH: Option<(u64, &[u8])> = None;
 
-/// Build the genesis block of mainnet, or of testnet when `testnet` is true.
+/// Build the genesis block of testnet, or of mainnet once it has launched.
 ///
 /// `miner_hash` is the 20-byte recipient address for the genesis coinbase
 /// reward.  Pass `[0u8; 20]` to send the reward to the burn address.
 ///
 /// The returned block has `nonce = 0`: genesis is hard-coded, not mined, and
 /// its PoW is never validated.  Its `difficulty_target` sets the initial
-/// difficulty for block 1 onwards (see `genesis_difficulty_target`).
-pub fn build_genesis(miner_hash: [u8; 20], testnet: bool) -> Block {
-    let ts = GENESIS_TIMESTAMP_MS;
-    let message = if testnet { TESTNET_GENESIS_MESSAGE } else { GENESIS_MESSAGE };
+/// difficulty (see `genesis_difficulty_target`).
+pub fn build_genesis(miner_hash: [u8; 20], testnet: bool) -> anyhow::Result<Block> {
+    let (ts, message) = if testnet {
+        (TESTNET_GENESIS_TIMESTAMP_MS, TESTNET_GENESIS_MESSAGE)
+    } else {
+        MAINNET_LAUNCH.ok_or_else(|| {
+            anyhow::anyhow!("mainnet has not launched yet: run with --testnet")
+        })?
+    };
 
     // Build the genesis coinbase transaction.
     let coinbase = Transaction {
@@ -59,11 +64,11 @@ pub fn build_genesis(miner_hash: [u8; 20], testnet: bool) -> Block {
         genesis_difficulty_target(),
     );
 
-    Block {
+    Ok(Block {
         header,
         transactions:        vec![coinbase],
         validator_signatures: vec![],
-    }
+    })
 }
 
 /// Print a human-readable summary of the genesis block.
@@ -92,10 +97,15 @@ pub fn print_genesis_info(block: &Block) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn mainnet_cannot_start_before_its_launch_is_set() {
+        assert_eq!(build_genesis([0; 20], false).is_ok(), MAINNET_LAUNCH.is_some());
+    }
+
     /// Testnet is live: a different genesis would split it in two.
     #[test]
     fn testnet_genesis_is_frozen() {
-        let hash = build_genesis([0; 20], true).hash();
-        assert_eq!(hex::encode(hash), "18d2c8b216fb46e7c7c54ede002e3b7216112a5add8b10b5d20251194fca7a1c");
+        let hash = build_genesis([0; 20], true).unwrap().hash();
+        assert_eq!(hex::encode(hash), "89c779b52cf76d1f4b14b8fe1f536685141fc336273b18defbcbf2e57730e0d0");
     }
 }

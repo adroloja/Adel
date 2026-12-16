@@ -79,6 +79,9 @@ pub struct MinerConfig {
     /// Hash of the RandomX seed block for the height being mined
     /// (see [`seed_height`][super::randomx::seed_height]).
     pub key_block_hash: Hash256,
+
+    /// Use the 2 GiB RandomX dataset (several times faster).
+    pub fast: bool,
 }
 
 impl Default for MinerConfig {
@@ -86,7 +89,7 @@ impl Default for MinerConfig {
         let cpus = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
-        MinerConfig { num_threads: cpus, key_block_hash: Hash256::ZERO }
+        MinerConfig { num_threads: cpus, key_block_hash: Hash256::ZERO, fast: false }
     }
 }
 
@@ -196,12 +199,17 @@ fn mine_range(
     stride: u64,
     target: U256,
     key_hash: Hash256,
+    fast: bool,
     global_stop: &AtomicBool,
     external_stop: &watch::Receiver<bool>,
     global_hashes: &AtomicU64,
 ) -> Option<(u64, [u8; 32], u64)> {
     // Each thread owns its own RandomX VM — not safe to share concurrently.
-    let ctx = RandomXContext::new_light(&key_hash);
+    let ctx = if fast {
+        RandomXContext::new_fast(&key_hash)
+    } else {
+        RandomXContext::new_light(&key_hash)
+    };
 
     // Local mutable copy of the header bytes; the nonce field is stamped in
     // the loop body.  No allocation per hash — just an 8-byte write.
@@ -284,6 +292,11 @@ pub fn mine_block_parallel(
     let num_threads = config.num_threads.clamp(1, 64) as u64;
     let target = header.difficulty_target;
     let key_hash = config.key_block_hash;
+    // Build the dataset once, before the workers need it.
+    let fast = config.fast
+        && super::randomx::prepare_fast_mode(&key_hash)
+            .map_err(|e| tracing::warn!("RandomX fast mode unavailable, mining light: {e}"))
+            .is_ok();
 
     let global_stop = Arc::new(AtomicBool::new(false));
     let global_hashes = Arc::new(AtomicU64::new(0));
@@ -309,7 +322,7 @@ pub fn mine_block_parallel(
                     return;
                 }
                 if let Some(result) = mine_range(
-                    &base, tid, num_threads, target, key_hash, &stop, &stop_rx_clone, &hashes,
+                    &base, tid, num_threads, target, key_hash, fast, &stop, &stop_rx_clone, &hashes,
                 ) {
                     let _ = tx.send(result);
                 }
@@ -434,7 +447,7 @@ mod tests {
     #[test]
     fn single_thread_finds_nonce_zero_on_easy_target() {
         let mut header = easy_header();
-        let config = MinerConfig { num_threads: 1, key_block_hash: Hash256::ZERO };
+        let config = MinerConfig { num_threads: 1, key_block_hash: Hash256::ZERO, fast: false };
         let (_, stop_rx) = watch::channel(false);
 
         let result = mine_block(&mut header, &config, &stop_rx)
@@ -452,7 +465,7 @@ mod tests {
     #[test]
     fn parallel_miner_solves_easy_target() {
         let header = easy_header();
-        let config = MinerConfig { num_threads: 4, key_block_hash: Hash256::ZERO };
+        let config = MinerConfig { num_threads: 4, key_block_hash: Hash256::ZERO, fast: false };
         let (_, stop_rx) = watch::channel(false);
 
         let result = mine_block_parallel(&header, &config, &stop_rx)
@@ -472,7 +485,7 @@ mod tests {
     #[test]
     fn parallel_miner_total_hashes_at_least_one() {
         let header = easy_header();
-        let config = MinerConfig { num_threads: 8, key_block_hash: Hash256::ZERO };
+        let config = MinerConfig { num_threads: 8, key_block_hash: Hash256::ZERO, fast: false };
         let (_, stop_rx) = watch::channel(false);
 
         let result = mine_block_parallel(&header, &config, &stop_rx).unwrap();
@@ -486,7 +499,7 @@ mod tests {
     #[test]
     fn prefired_stop_returns_none() {
         let header = easy_header();
-        let config = MinerConfig { num_threads: 2, key_block_hash: Hash256::ZERO };
+        let config = MinerConfig { num_threads: 2, key_block_hash: Hash256::ZERO, fast: false };
         let (_tx, stop_rx) = stopped_rx();
 
         let result = mine_block_parallel(&header, &config, &stop_rx);
@@ -503,7 +516,7 @@ mod tests {
         let mut header = easy_header();
         header.difficulty_target = U256::MAX >> 4;
 
-        let config = MinerConfig { num_threads: 2, key_block_hash: Hash256::ZERO };
+        let config = MinerConfig { num_threads: 2, key_block_hash: Hash256::ZERO, fast: false };
         let (_, stop_rx) = watch::channel(false);
 
         let result = mine_block_parallel(&header, &config, &stop_rx)
@@ -575,7 +588,7 @@ mod tests {
     #[tokio::test]
     async fn async_miner_updates_header_nonce() {
         let header = easy_header();
-        let config = MinerConfig { num_threads: 2, key_block_hash: Hash256::ZERO };
+        let config = MinerConfig { num_threads: 2, key_block_hash: Hash256::ZERO, fast: false };
         let (_, stop_rx) = watch::channel(false);
 
         let (solved_header, result) = mine_block_async(header, config, stop_rx)
